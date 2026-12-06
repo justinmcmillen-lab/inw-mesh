@@ -38,6 +38,20 @@ hears. You can send to any of its channels, or DM a contact, *through Terminus's
 anywhere with internet, a message goes out on the home mesh. While the screen is open it
 refreshes every 30 s.
 
+### Position to Terminus
+
+Tools › terminus › *position to terminus* › **share every**: off, 1, 2, 5, 10, 15, 30 or 60
+minutes. Each time, with a fresh GPS fix (GPS must be on), the pager reports where it is:
+
+- **over Wi-Fi** when connected: `POST /pager/pos` (home URL, else Funnel)
+- **otherwise over LoRa**: a DM to Terminus `#pos <lat>,<lon>,a<alt m>,s<satellites>,b<battery %>`.
+  It never enters the pager's chat history, isn't retried, and goes at most once every 5
+  minutes to save airtime.
+
+Terminus stores the reports in `~/meshcore/positions.jsonl` and shows them on its map page
+(`http://<terminus>:8095/map`, tailnet only): the track, the latest position, and every
+contact that shares a position in its adverts. *send position now* sends one at once.
+
 ### Settings
 
 Under Tools > terminus > *setup*, or over USB (115200 baud, pager unlocked):
@@ -50,6 +64,7 @@ terminus radio=Terminus
 terminus key=<Terminus's public key, 64 hex>
 terminus name=<this pager's own mesh name>   # sends a flood advert
 terminus who      # this pager's name and full public key
+terminus pos=5    # share position every 5 minutes (0 = off)
 terminus test     # one request to Terminus, result printed ("test home" / "test away" for one route)
 terminus show
 ```
@@ -63,13 +78,13 @@ They're kept in NVS (namespace `terminus`), which survives a reinstall, and also
 - **Automatic updates** are off. Upstream's releases would replace this build. Settings >
   System > check for updates still works if you want upstream back.
 
-The version shows as `1.2.20-t4`.
+The version shows as `1.2.20-t5`.
 
 ## Build
 
 ```
 pio run -e t-lora-pager
-python tools/make_launcher_bin.py .pio/build/t-lora-pager squatch-terminus-1.2.20-t4-full.bin
+python tools/make_launcher_bin.py .pio/build/t-lora-pager squatch-terminus-1.2.20-t5-full.bin
 ```
 
 Copy the `-full.bin` to the Launcher SD card and install it from Launcher. It uses the

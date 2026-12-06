@@ -11,6 +11,7 @@
 #include "history.h"
 #include "netwifi.h"
 #include "tls_client.h"
+#include "gps.h"
 #include <HTTPClient.h>
 #include <Preferences.h>
 #include <ArduinoJson.h>
@@ -20,7 +21,7 @@
 namespace terminus {
 
 // ---- settings ---------------------------------------------------------------------------
-struct Cfg { String home, away, token, radio, key; };   // key: Terminus's public key, hex
+struct Cfg { String home, away, token, radio, key, pos; };   // pos: minutes between position reports, "0" off   // key: Terminus's public key, hex
 #ifndef TERMINUS_PUBKEY
 #define TERMINUS_PUBKEY ""
 #endif
@@ -38,6 +39,7 @@ static Cfg& cfg() {
     s_cfg.away = s_cfg.token = "";
     s_cfg.radio = "Terminus";
     s_cfg.key = TERMINUS_PUBKEY;
+    s_cfg.pos = "0";
     Preferences p;
     if (p.begin("terminus", true)) {
       s_cfg.home  = p.getString("home", s_cfg.home);
@@ -45,6 +47,7 @@ static Cfg& cfg() {
       s_cfg.token = p.getString("token", "");
       s_cfg.radio = p.getString("radio", s_cfg.radio);
       s_cfg.key   = p.getString("key", s_cfg.key);
+      s_cfg.pos   = p.getString("pos", s_cfg.pos);
       p.end();
     }
     if (!s_cfg.token.length() && SPIFFS.exists(FILE_PATH)) {
@@ -56,6 +59,7 @@ static Cfg& cfg() {
         s_cfg.token = d["token"] | "";
         s_cfg.radio = d["radio"] | s_cfg.radio.c_str();
         s_cfg.key   = d["key"] | s_cfg.key.c_str();
+        s_cfg.pos   = d["pos"] | s_cfg.pos.c_str();
       }
       if (f) f.close();
     }
@@ -72,11 +76,12 @@ static const char* save(const char* key, const String& v) {
   else if (!strcmp(key, "token")) c.token = v;
   else if (!strcmp(key, "radio")) c.radio = v;
   else if (!strcmp(key, "key")) c.key = v;
+  else if (!strcmp(key, "pos")) c.pos = v;
   bool nvs = false, file = false;
   Preferences p;
   if (p.begin("terminus", false)) { nvs = p.putString(key, v) > 0 || !v.length(); p.end(); }
   JsonDocument d;
-  d["home"] = c.home; d["away"] = c.away; d["token"] = c.token; d["radio"] = c.radio; d["key"] = c.key;
+  d["home"] = c.home; d["away"] = c.away; d["token"] = c.token; d["radio"] = c.radio; d["key"] = c.key; d["pos"] = c.pos;
   File f = SPIFFS.open(FILE_PATH, "w");
   if (f) { file = serializeJson(d, f) > 0; f.close(); }
   s_cfg = c;
@@ -85,7 +90,7 @@ static const char* save(const char* key, const String& v) {
 }
 
 // ---- the request task ---------------------------------------------------------------------
-enum Kind : uint8_t { GET_STATE, SEND };
+enum Kind : uint8_t { GET_STATE, SEND, POS };   // POS: r.text holds the JSON body
 struct Req { Kind kind; bool awayOnly; char to[72]; char text[168]; char home[100], away[100], token[72]; };   // settings copied in: the task never reads cfg()
 struct Done { Kind kind; int code; uint8_t via; char* body; };   // via: 0 none, 1 home, 2 away; body in PSRAM (free it)
 
@@ -101,7 +106,7 @@ static int request(const String& base, const String& token, const Req& r, char**
   if (https && heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 48 * 1024) return -99;
   String url = base;
   while (url.endsWith("/")) url.remove(url.length() - 1);
-  url += r.kind == GET_STATE ? "/pager/state" : "/pager/send";
+  url += r.kind == GET_STATE ? "/pager/state" : r.kind == SEND ? "/pager/send" : "/pager/pos";
   WiFiClient plain;
   TlsClient secure;
   if (https) secure.setCACert(TERMINUS_CA);     // the token goes in this request: check who we're talking to
@@ -111,7 +116,10 @@ static int request(const String& base, const String& token, const Req& r, char**
   if (!(https ? http.begin(secure, url) : http.begin(plain, url))) return -1;
   http.addHeader("Authorization", "Bearer " + token);
   int code;
-  if (r.kind == SEND) {
+  if (r.kind == POS) {
+    http.addHeader("Content-Type", "application/json");
+    code = http.POST((uint8_t*)r.text, strlen(r.text));
+  } else if (r.kind == SEND) {
     JsonDocument d;
     d["to"] = r.to;
     d["text"] = r.text;
@@ -231,11 +239,77 @@ static String failText(int code) {
   return String("terminus answered ") + code;
 }
 
+// ---- position reports -------------------------------------------------------------------------
+// Every `pos` minutes, with a fresh GPS fix: over Wi-Fi when it's up (POST /pager/pos),
+// else as a DM to Terminus "#pos lat,lon,aALT,sSATS,bBATT" that never enters the chat
+// history (history id 0: one try, no retries, no toast). LoRa at most every 5 minutes.
+static bool findRadio(ContactInfo& out);
+static bool addRadioFromKey(ContactInfo& out);
+static uint32_t s_posAt = 0, s_posLoraAt = 0, s_posTried = 0;
+static String s_posLast = "not sent yet";
+static uint8_t s_posPendingWifi = 0;         // a Wi-Fi report is out; on failure it goes over LoRa
+static char s_posLine[64];                   // the LoRa form of the report waiting on Wi-Fi
+
+static int posMins() { return cfg().pos.toInt(); }
+
+static bool havePosition() { return gps.hasFix() && gps.fresh(30000); }
+
+static bool sendPosLora(const char* line) {
+  if (s_posLoraAt && millis() - s_posLoraAt < 5UL * 60000) { s_posLast = "lora skipped: max every 5 min"; s_gen++; return false; }
+  ContactInfo c;
+  if (!g_node || !(findRadio(c) || addRadioFromKey(c))) { s_posLast = "no terminus contact for lora"; s_gen++; return false; }
+  const bool ok = g_node->sendDM(c.id.pub_key, line, 0);
+  if (ok) { s_posLoraAt = s_posAt = millis(); s_posLast = String("sent over lora, ") + clockText(app::now()); }
+  else s_posLast = "lora busy";
+  s_gen++;
+  return ok;
+}
+
+// Send one report now. force: the "send position now" button (no 5 minute LoRa limit).
+static void sendPosition(bool force) {
+  s_posTried = millis();
+  if (!havePosition()) { s_posLast = gps.started() ? "no gps fix yet" : "gps is off (settings)"; s_gen++; return; }
+  const GpsFix& f = gps.fix();
+  const uint8_t batt = app::batteryPct();
+  snprintf(s_posLine, sizeof(s_posLine), "#pos %.6f,%.6f,a%d,s%u,b%u", f.lat, f.lon, (int)f.altitudeM, f.satellites, batt);
+  if (wifi::connected() && cfg().token.length() && !s_posPendingWifi) {
+    Req r{};
+    r.kind = POS;
+    snprintf(r.text, sizeof(r.text), "{\"lat\":%.6f,\"lon\":%.6f,\"alt\":%d,\"sats\":%u,\"batt\":%u,\"t\":%lu}",
+             f.lat, f.lon, (int)f.altitudeM, f.satellites, batt, (unsigned long)app::now());
+    if (ask(r)) { s_posPendingWifi = force ? 2 : 1; return; }
+  }
+  if (force) s_posLoraAt = 0;
+  sendPosLora(s_posLine);
+}
+
+static void posTick() {
+  const int mins = posMins();
+  if (mins <= 0 || !g_node) return;
+  const uint32_t every = (uint32_t)mins * 60000UL;
+  // First report a minute after boot (time for a fix), then every `mins`. A try that
+  // found no fix is retried after a minute rather than a whole interval.
+  const uint32_t since = millis() - (s_posAt ? s_posAt : 0);
+  if (!s_posAt && millis() < 60000) return;
+  if (s_posAt && since < every) return;
+  if (s_posTried && millis() - s_posTried < 60000) return;
+  sendPosition(false);
+}
+
 void tick() {
+  posTick();
   if (!s_doneQ) return;
   Done d;
   while (xQueueReceive(s_doneQ, &d, 0) == pdTRUE) {
-    if (d.kind == GET_STATE) {
+    if (d.kind == POS) {
+      const bool force = s_posPendingWifi == 2;
+      s_posPendingWifi = 0;
+      if (d.code == 200) { s_posAt = millis(); s_posLast = String("sent over ") + viaName(d.via) + ", " + clockText(app::now()); }
+      else {                                    // Wi-Fi didn't take it: the radio does
+        if (force) s_posLoraAt = 0;
+        sendPosLora(s_posLine);
+      }
+    } else if (d.kind == GET_STATE) {
       if (d.code == 200 && d.body) parse(d.body, d.via);
       else s.status = failText(d.code);
       if (s_usbTest) {
@@ -419,6 +493,21 @@ private:
       });
     });
 
+    header("position to terminus");
+    adjust("share every", [] { const int m = posMins(); return m <= 0 ? String("off") : String(m) + " min"; }, [](int d) {
+      static const int STEPS[] = {0, 1, 2, 5, 10, 15, 30, 60};
+      const int n = sizeof(STEPS) / sizeof(STEPS[0]);
+      int i = 0;
+      while (i < n - 1 && STEPS[i] < posMins()) i++;
+      i = constrain(i + (d > 0 ? 1 : -1), 0, n - 1);
+      save("pos", String(STEPS[i]));
+      s_posAt = 0;                              // start the new interval from now
+      s_posTried = 0;
+    });
+    info("last report", [] { return s_posLast; });
+    info("gps", [] { return havePosition() ? String(gps.fix().satellites) + " satellites" : String(gps.started() ? "no fix yet" : "off"); });
+    action("send position now", [] { sendPosition(true); nav.toast("sending position..."); });
+
     header("over lora");
     action("ping terminus", [] { radioCommand("ping"); });
     action("terminus status", [] { radioCommand("status"); });
@@ -490,8 +579,8 @@ void usb(const char* args) {
   }
   if (!strcmp(args, "show")) {
     Cfg& c = cfg();
-    Serial.printf("[terminus] home=%s away=%s token=%s radio=%s key=%.8s link=%s\n", c.home.c_str(), c.away.c_str(),
-                  c.token.length() ? "set" : "not set", c.radio.c_str(), c.key.length() ? c.key.c_str() : "none", s.status.c_str());
+    Serial.printf("[terminus] home=%s away=%s token=%s radio=%s key=%.8s pos=%s last=%s link=%s\n", c.home.c_str(), c.away.c_str(),
+                  c.token.length() ? "set" : "not set", c.radio.c_str(), c.key.length() ? c.key.c_str() : "none", c.pos.c_str(), s_posLast.c_str(), s.status.c_str());
     return;
   }
   const char* eq = strchr(args, '=');
@@ -499,7 +588,7 @@ void usb(const char* args) {
   const String key = String(args).substring(0, eq - args);
   String v = String(eq + 1);
   v.trim();
-  if (key != "home" && key != "away" && key != "token" && key != "radio" && key != "key") { Serial.println("[terminus] unknown setting"); return; }
+  if (key != "home" && key != "away" && key != "token" && key != "radio" && key != "key" && key != "pos") { Serial.println("[terminus] unknown setting"); return; }
   const char* where = save(key.c_str(), v);
   Serial.printf("[terminus] %s %s (kept in %s)\n", key.c_str(), key == "token" ? "set" : v.c_str(),
                 *where ? where : "nowhere: storage full?");
