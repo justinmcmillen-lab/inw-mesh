@@ -44,10 +44,12 @@ terminus home=http://192.168.1.26:8098
 terminus away=https://terminus.<tailnet>.ts.net:8443
 terminus token=<token from pager.json on Terminus>
 terminus radio=Terminus
+terminus name=<this pager's own mesh name>   # sends a flood advert
+terminus who      # this pager's name and full public key
 terminus show
 ```
 
-They're kept in NVS (namespace `terminus`), outside the data store, so they survive a reinstall.
+They're kept in NVS (namespace `terminus`), which survives a reinstall, and also in `/terminus.json` in the data store. NVS is shared with Launcher and can be full. These USB commands work in the release build; most of upstream's USB commands are developer-build only.
 
 ## Removed for this fork (`TERMINUS_FORK=1`)
 
@@ -56,13 +58,13 @@ They're kept in NVS (namespace `terminus`), outside the data store, so they surv
 - **Automatic updates** are off. Upstream's releases would replace this build. Settings >
   System > check for updates still works if you want upstream back.
 
-The version shows as `1.2.20-t1`.
+The version shows as `1.2.20-t2`.
 
 ## Build
 
 ```
 pio run -e t-lora-pager
-python tools/make_launcher_bin.py .pio/build/t-lora-pager squatch-terminus-1.2.20-t1-full.bin
+python tools/make_launcher_bin.py .pio/build/t-lora-pager squatch-terminus-1.2.20-t2-full.bin
 ```
 
 Copy the `-full.bin` to the Launcher SD card and install it from Launcher. It uses the

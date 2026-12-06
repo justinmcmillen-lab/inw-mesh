@@ -14,6 +14,7 @@
 #include <HTTPClient.h>
 #include <Preferences.h>
 #include <ArduinoJson.h>
+#include <SPIFFS.h>
 #include <vector>
 
 namespace terminus {
@@ -23,28 +24,57 @@ struct Cfg { String home, away, token, radio; };
 static Cfg s_cfg;
 static bool s_loaded = false;
 
+// Kept twice: in NVS (survives a reinstall) and in /terminus.json in the data store.
+// NVS here is shared with Launcher and every firmware it starts, and can be full
+// (seen: "nvs_open failed: NOT_ENOUGH_SPACE"), so the file is the fallback.
+static const char* FILE_PATH = "/terminus.json";
+
 static Cfg& cfg() {
   if (!s_loaded) {
+    s_cfg.home = "http://192.168.1.26:8098";
+    s_cfg.away = s_cfg.token = "";
+    s_cfg.radio = "Terminus";
     Preferences p;
     if (p.begin("terminus", true)) {
-      s_cfg.home  = p.getString("home", "http://192.168.1.26:8098");
+      s_cfg.home  = p.getString("home", s_cfg.home);
       s_cfg.away  = p.getString("away", "");
       s_cfg.token = p.getString("token", "");
-      s_cfg.radio = p.getString("radio", "Terminus");
+      s_cfg.radio = p.getString("radio", s_cfg.radio);
       p.end();
-    } else {
-      s_cfg.home = "http://192.168.1.26:8098";
-      s_cfg.radio = "Terminus";
+    }
+    if (!s_cfg.token.length() && SPIFFS.exists(FILE_PATH)) {
+      File f = SPIFFS.open(FILE_PATH, "r");
+      JsonDocument d;
+      if (f && !deserializeJson(d, f)) {
+        s_cfg.home  = d["home"] | s_cfg.home.c_str();
+        s_cfg.away  = d["away"] | "";
+        s_cfg.token = d["token"] | "";
+        s_cfg.radio = d["radio"] | s_cfg.radio.c_str();
+      }
+      if (f) f.close();
     }
     s_loaded = true;
   }
   return s_cfg;
 }
 
-static void save(const char* key, const String& v) {
+// Returns where it was kept: "nvs+file", "nvs", "file" or "" (nowhere).
+static const char* save(const char* key, const String& v) {
+  Cfg c = cfg();
+  if (!strcmp(key, "home")) c.home = v;
+  else if (!strcmp(key, "away")) c.away = v;
+  else if (!strcmp(key, "token")) c.token = v;
+  else if (!strcmp(key, "radio")) c.radio = v;
+  bool nvs = false, file = false;
   Preferences p;
-  if (p.begin("terminus", false)) { p.putString(key, v); p.end(); }
-  s_loaded = false;
+  if (p.begin("terminus", false)) { nvs = p.putString(key, v) > 0 || !v.length(); p.end(); }
+  JsonDocument d;
+  d["home"] = c.home; d["away"] = c.away; d["token"] = c.token; d["radio"] = c.radio;
+  File f = SPIFFS.open(FILE_PATH, "w");
+  if (f) { file = serializeJson(d, f) > 0; f.close(); }
+  s_cfg = c;
+  s_loaded = true;
+  return nvs && file ? "nvs+file" : nvs ? "nvs" : file ? "file" : "";
 }
 
 // ---- the request task ---------------------------------------------------------------------
@@ -383,6 +413,24 @@ void open() { nav.push(new TerminusView()); }
 
 // ---- USB --------------------------------------------------------------------------------------------
 void usb(const char* args) {
+  if (!strcmp(args, "who")) {
+    if (!g_node) { Serial.println("[terminus] node not up yet"); return; }
+    char hex[65];
+    mesh::Utils::toHex(hex, g_node->self_id.pub_key, 32);
+    Serial.printf("[terminus] me: %s key %s\n", g_node->name(), hex);
+    return;
+  }
+  if (!strncmp(args, "name=", 5)) {             // this pager's own name on the mesh (as Settings > Profile)
+    String n = String(args + 5);
+    n.trim();
+    if (!g_node || !n.length() || n.length() > 31) { Serial.println("[terminus] usage: terminus name=<1-31 characters>"); return; }
+    strlcpy(g_node->prefs().node_name, n.c_str(), sizeof(g_node->prefs().node_name));
+    g_node->savePrefsNow();
+    const bool sent = g_node->advertFlood();
+    Serial.printf("[terminus] name now %s, flood advert %s\n", g_node->name(), sent ? "sent" : "not sent");
+    nav.invalidate();
+    return;
+  }
   if (!strcmp(args, "show")) {
     Cfg& c = cfg();
     Serial.printf("[terminus] home=%s away=%s token=%s radio=%s link=%s\n", c.home.c_str(), c.away.c_str(),
@@ -390,13 +438,14 @@ void usb(const char* args) {
     return;
   }
   const char* eq = strchr(args, '=');
-  if (!eq) { Serial.println("[terminus] usage: terminus home=<url> | away=<url> | token=<token> | radio=<name> | show"); return; }
+  if (!eq) { Serial.println("[terminus] usage: terminus home=<url> | away=<url> | token=<token> | radio=<name> | name=<my name> | who | show"); return; }
   const String key = String(args).substring(0, eq - args);
   String v = String(eq + 1);
   v.trim();
   if (key != "home" && key != "away" && key != "token" && key != "radio") { Serial.println("[terminus] unknown setting"); return; }
-  save(key.c_str(), v);
-  Serial.printf("[terminus] %s %s\n", key.c_str(), key == "token" ? "saved" : v.c_str());
+  const char* where = save(key.c_str(), v);
+  Serial.printf("[terminus] %s %s (kept in %s)\n", key.c_str(), key == "token" ? "set" : v.c_str(),
+                *where ? where : "nowhere: storage full?");
 }
 
 }  // namespace terminus

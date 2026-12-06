@@ -1026,6 +1026,16 @@ static void usbCommands() {
       continue;
     }
     if (themeCommand(line)) continue;
+    // "terminus ...": the home server link (terminus.h). In every build, unlike the
+    // developer commands below. Refused while locked, like "set": it holds a token.
+    if (!strncmp(line, "terminus ", 9)) {
+      if (dimmer.asleep() || (nav.top() && nav.top()->isLock())) {
+        Serial.println("[usb] pager is locked: unlock it on the device first");
+        continue;
+      }
+      terminus::usb(line + 9);
+      continue;
+    }
 #if INW_DEV   // the rest is for the developer build (pio run -e t-lora-pager-dev), never a release:
               // diagnostics, remote control for screenshots, test commands
     // Radio repair tests: knock the chip out of its settings the way it was found
@@ -1181,13 +1191,6 @@ static void usbCommands() {
                     (int)(SPIFFS.exists("/prefs.json") ? SPIFFS.open("/prefs.json").size() : -1),
                     (int)(SPIFFS.exists("/identity/_main.id") ? SPIFFS.open("/identity/_main.id").size() : -1),
                     (int)(SPIFFS.exists("/contacts3") ? SPIFFS.open("/contacts3").size() : -1));
-      continue;
-    }
-    // "terminus ...": the home server link's settings (terminus.h). Refused while
-    // locked, like "set": it holds a token.
-    if (!strncmp(line, "terminus ", 9)) {
-      if (locked) { Serial.println("[usb] pager is locked: unlock it on the device first"); continue; }
-      terminus::usb(line + 9);
       continue;
     }
     // "set <name> <value>" for the handful of settings worth putting back over
