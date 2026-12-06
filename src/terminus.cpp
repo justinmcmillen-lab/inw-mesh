@@ -86,7 +86,7 @@ static const char* save(const char* key, const String& v) {
 
 // ---- the request task ---------------------------------------------------------------------
 enum Kind : uint8_t { GET_STATE, SEND };
-struct Req { Kind kind; char to[72]; char text[168]; char home[100], away[100], token[72]; };   // settings copied in: the task never reads cfg()
+struct Req { Kind kind; bool awayOnly; char to[72]; char text[168]; char home[100], away[100], token[72]; };   // settings copied in: the task never reads cfg()
 struct Done { Kind kind; int code; uint8_t via; char* body; };   // via: 0 none, 1 home, 2 away; body in PSRAM (free it)
 
 static QueueHandle_t s_reqQ = nullptr, s_doneQ = nullptr;
@@ -141,8 +141,9 @@ static void task(void*) {
     const String home = r.home, away = r.away, token = r.token;
     Done d{ r.kind, -1, 0, nullptr };
     if (wifi::connected() && token.length()) {
-      const uint8_t order[2] = { s_lastGood, (uint8_t)(3 - s_lastGood) };
+      const uint8_t order[2] = { r.awayOnly ? (uint8_t)2 : s_lastGood, r.awayOnly ? (uint8_t)0 : (uint8_t)(3 - s_lastGood) };
       for (uint8_t via : order) {
+        if (!via) continue;
         const String& base = via == 1 ? home : away;
         if (!base.length()) continue;
         char* body = nullptr;
@@ -191,6 +192,7 @@ struct State {
 };
 static State s;
 static uint32_t s_gen = 0;            // bumped on every change the screen should show
+static bool s_usbTest = false;        // "terminus test" asked: print the answer to USB
 
 static const char* viaName(uint8_t v) { return v == 1 ? "home wi-fi" : v == 2 ? "tailscale funnel" : "-"; }
 
@@ -236,6 +238,10 @@ void tick() {
     if (d.kind == GET_STATE) {
       if (d.code == 200 && d.body) parse(d.body, d.via);
       else s.status = failText(d.code);
+      if (s_usbTest) {
+        s_usbTest = false;
+        Serial.printf("[terminus] test: http %d via %s: %s\n", d.code, viaName(d.via), s.status.c_str());
+      }
     } else {
       String err;
       if (d.code != 200 && d.body) {
@@ -462,6 +468,24 @@ void usb(const char* args) {
     const bool sent = g_node->advertFlood();
     Serial.printf("[terminus] name now %s, flood advert %s\n", g_node->name(), sent ? "sent" : "not sent");
     nav.invalidate();
+    return;
+  }
+  if (!strncmp(args, "test", 4)) {               // "test", "test home", "test away": one request, answer printed
+    const char* only = args[4] == ' ' ? args + 5 : "";
+    if (!strcmp(only, "home")) s_lastGood = 1;
+    else if (!strcmp(only, "away")) {
+      if (!cfg().away.length()) { Serial.println("[terminus] test: no away url"); return; }
+      Req r{};
+      r.kind = GET_STATE;
+      r.awayOnly = true;
+      s_usbTest = true;
+      if (!ask(r)) { s_usbTest = false; Serial.println("[terminus] test: busy"); return; }
+      Serial.println("[terminus] test: asking the away url only...");
+      return;
+    }
+    s_usbTest = true;
+    refresh();
+    Serial.printf("[terminus] test: %s\n", s.status.c_str());
     return;
   }
   if (!strcmp(args, "show")) {

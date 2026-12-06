@@ -28,7 +28,8 @@ aren't answered.
 **Over Wi-Fi** (the hub's pager API, `Authorization: Bearer <token>`):
 - the **home URL** first, `http://192.168.1.26:8098` on the home network
 - then the **away URL**, Tailscale Funnel `https://terminus.<tailnet>.ts.net:8443`. The
-  certificate is checked against Let's Encrypt's roots (`src/terminus_ca.h`), because the
+  certificate is checked against Let's Encrypt's roots (`src/terminus_ca.h`: ISRG Root X1, X2,
+  and Root YE cross-signed by X2, because Funnel's chain is leaf > YE1 > Root YE), because the
   token goes in the request.
 
 The screen shows the link, Terminus's uptime and load, and its services (and which are
@@ -49,6 +50,7 @@ terminus radio=Terminus
 terminus key=<Terminus's public key, 64 hex>
 terminus name=<this pager's own mesh name>   # sends a flood advert
 terminus who      # this pager's name and full public key
+terminus test     # one request to Terminus, result printed ("test home" / "test away" for one route)
 terminus show
 ```
 
@@ -61,13 +63,13 @@ They're kept in NVS (namespace `terminus`), which survives a reinstall, and also
 - **Automatic updates** are off. Upstream's releases would replace this build. Settings >
   System > check for updates still works if you want upstream back.
 
-The version shows as `1.2.20-t3`.
+The version shows as `1.2.20-t4`.
 
 ## Build
 
 ```
 pio run -e t-lora-pager
-python tools/make_launcher_bin.py .pio/build/t-lora-pager squatch-terminus-1.2.20-t3-full.bin
+python tools/make_launcher_bin.py .pio/build/t-lora-pager squatch-terminus-1.2.20-t4-full.bin
 ```
 
 Copy the `-full.bin` to the Launcher SD card and install it from Launcher. It uses the
