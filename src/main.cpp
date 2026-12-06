@@ -57,6 +57,7 @@
 #include "dataio.h"
 #include "fieldtools.h"
 #include "netwifi.h"
+#include "terminus.h"
 #include "fx.h"
 #include "regional.h"
 #include "extport.h"
@@ -1180,6 +1181,13 @@ static void usbCommands() {
                     (int)(SPIFFS.exists("/prefs.json") ? SPIFFS.open("/prefs.json").size() : -1),
                     (int)(SPIFFS.exists("/identity/_main.id") ? SPIFFS.open("/identity/_main.id").size() : -1),
                     (int)(SPIFFS.exists("/contacts3") ? SPIFFS.open("/contacts3").size() : -1));
+      continue;
+    }
+    // "terminus ...": the home server link's settings (terminus.h). Refused while
+    // locked, like "set": it holds a token.
+    if (!strncmp(line, "terminus ", 9)) {
+      if (locked) { Serial.println("[usb] pager is locked: unlock it on the device first"); continue; }
+      terminus::usb(line + 9);
       continue;
     }
     // "set <name> <value>" for the handful of settings worth putting back over
@@ -2606,6 +2614,7 @@ void loop() {
   if (s_hizUntil && (int32_t)(millis() - s_hizUntil) > 0) { s_hizUntil = 0; battery.setHiZ(false); Serial.println("[batt] charger input back on"); }
   power::tick(batteryUpdated);
   ota::tick();
+  terminus::tick();
   report::tick();
   ext::tick();
   motion::tick(dimmer.asleep());

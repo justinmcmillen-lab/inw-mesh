@@ -1,0 +1,85 @@
+# Squatch Mesh, homelab fork
+
+A fork of [Squatch Mesh](https://github.com/BamBam1121/inw-mesh) for one T-Lora Pager
+that is linked to a home server named **Terminus**. Terminus runs a MeshCore companion
+radio and `meshcore-hub` (a logger, web page and gateway for that radio).
+
+Everything upstream does still works. The changes:
+
+## Tools > terminus (home server)
+
+`src/terminus.cpp`. It reaches Terminus in two ways.
+
+**Over LoRa** (no Wi-Fi needed, anywhere in mesh range): it sends DMs to the contact
+named `Terminus` (changeable under *setup*), and opens that chat so the answer shows up there:
+
+| command | answer |
+|---|---|
+| `ping` | `pong from Terminus: snr 4.5 direct` |
+| `status` | uptime, load, and how many of its services are running (and which are down) |
+| `last [n]` | the last n messages Terminus heard from others (max 6) |
+| `help` | the list |
+
+Terminus only answers nodes on its allowlist (`bot_keys` in `pager.json`). Ordinary DMs
+aren't answered.
+
+**Over Wi-Fi** (the hub's pager API, `Authorization: Bearer <token>`):
+- the **home URL** first, `http://192.168.1.26:8098` on the home network
+- then the **away URL**, Tailscale Funnel `https://terminus.<tailnet>.ts.net:8443`. The
+  certificate is checked against Let's Encrypt's roots (`src/terminus_ca.h`), because the
+  token goes in the request.
+
+The screen shows the link, Terminus's uptime and load, and its services (and which are
+down). It also lists the last 15 messages Terminus's radio logged and the contacts Terminus
+hears. You can send to any of its channels, or DM a contact, *through Terminus's radio*: from
+anywhere with internet, a message goes out on the home mesh. While the screen is open it
+refreshes every 30 s.
+
+### Settings
+
+Under Tools > terminus > *setup*, or over USB (115200 baud, pager unlocked):
+
+```
+terminus home=http://192.168.1.26:8098
+terminus away=https://terminus.<tailnet>.ts.net:8443
+terminus token=<token from pager.json on Terminus>
+terminus radio=Terminus
+terminus show
+```
+
+They're kept in NVS (namespace `terminus`), outside the data store, so they survive a reinstall.
+
+## Removed for this fork (`TERMINUS_FORK=1`)
+
+- **Problem reports and the daily check-in** to squatchmesh.com are off and can't be
+  turned on. *Send log to the developer* is gone from Tools.
+- **Automatic updates** are off. Upstream's releases would replace this build. Settings >
+  System > check for updates still works if you want upstream back.
+
+The version shows as `1.2.20-t1`.
+
+## Build
+
+```
+pio run -e t-lora-pager
+python tools/make_launcher_bin.py .pio/build/t-lora-pager squatch-terminus-1.2.20-t1-full.bin
+```
+
+Copy the `-full.bin` to the Launcher SD card and install it from Launcher. It uses the
+same `squatch` data partition as upstream's Launcher image, and its contacts come back from
+the SD backup and the NVS safety copy.
+
+## Server side
+
+`meshcore-hub` on Terminus: `bot.py` (radio commands) and `pagerapi.py` (port 8098, every
+address, token required). The config is `~/meshcore-hub/pager.json` (mode 600) with
+`token`, `bot_keys` and `services`. The source is kept in the homelab notes, not in this repo.
+
+## Keeping up with upstream
+
+```
+git fetch upstream && git merge upstream/main
+```
+
+The fork's changes are small: `src/terminus.*`, a few lines in `main.cpp`, `tools.cpp`,
+`bugreport.cpp`, `ota.cpp`, and `platformio.ini`.

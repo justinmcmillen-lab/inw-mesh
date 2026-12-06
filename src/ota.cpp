@@ -333,6 +333,9 @@ static bool canAsk() {
 // A while after Wi-Fi comes up, so it doesn't compete with startup; once per boot, or
 // every 6 hours where updates install by themselves.
 void tick() {
+#if TERMINUS_FORK
+  return;         // homelab fork: upstream releases would replace this build; update from Launcher
+#endif
   static bool checked = false, pending = false, asking = false;
   static uint32_t connectedAt = 0, lastCheck = 0;
   static Info found;

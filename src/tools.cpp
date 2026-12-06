@@ -9,6 +9,7 @@
 #include "extport.h"
 #include "bugreport.h"
 #include "netwifi.h"
+#include "terminus.h"
 #include <SPIFFS.h>
 #include <SD.h>
 
@@ -243,6 +244,7 @@ void logsPage() {
 void app::openTools() {
   auto* m = new MenuView("Tools");
   m->header("mesh");
+  m->action("terminus (home server)", [] { terminus::open(); });
   m->action("advert: nearby (zero hop)", [] { nav.toast(g_node && g_node->advertZeroHop() ? "advert sent nearby" : "failed"); });
   m->action("advert: whole mesh (flood)", [] { nav.toast(g_node && g_node->advertFlood() ? "flood advert sent" : "failed"); });
   m->action("discover repeaters nearby", [] { nav.push(new DiscoverView()); });
@@ -260,6 +262,7 @@ void app::openTools() {
   // Something looks wrong and nothing crashed: send the log as it is now.
   // First a box for what happened: a log alone doesn't say which screen or what was
   // wrong. Left empty, the log goes without; backed out of, nothing is sent.
+#if !TERMINUS_FORK   // this fork never sends anything to the upstream developer
   m->action("send log to the developer", [] {
     prompt("Send log", "what happened? (optional)", "", 200, [](const String& note) {
       String n = note;
@@ -268,6 +271,7 @@ void app::openTools() {
       nav.toast(wifi::connected() ? "sending in a few seconds - thanks!" : "it goes the next time wi-fi is on", 3000);
     });
   });
+#endif
   m->action("test notification", [] { app::testNotify(); });
 #if INW_DEV   // for documentation screenshots: the developer build only
   m->action("screenshot in 5 s (to sd)", [] { g_shotAt = millis() + 5000; nav.toast("go to the screen - capturing in 5 s"); });

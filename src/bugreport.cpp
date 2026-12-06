@@ -102,6 +102,9 @@ void capture() {
 
 // ---- settings ------------------------------------------------------------------------------
 bool enabled() {
+#if TERMINUS_FORK
+  return false;   // homelab fork: no crash reports or check-ins to squatchmesh.com
+#endif
   if (s_on < 0) {
     Preferences p;
     s_on = 1;                                          // on for the beta
