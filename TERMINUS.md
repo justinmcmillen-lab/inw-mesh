@@ -20,6 +20,8 @@ named `Terminus` (changeable under *setup*), and opens that chat so the answer s
 | `last [n]` | the last n messages Terminus heard from others (max 6) |
 | `help` | the list |
 
+If the pager has no contact named Terminus (its advert wasn't heard, or auto-add is off), it adds one from Terminus's public key. That key is built in (`TERMINUS_PUBKEY` in `platformio.ini`) and kept up to date from the pager API.
+
 Terminus only answers nodes on its allowlist (`bot_keys` in `pager.json`). Ordinary DMs
 aren't answered.
 
@@ -44,6 +46,7 @@ terminus home=http://192.168.1.26:8098
 terminus away=https://terminus.<tailnet>.ts.net:8443
 terminus token=<token from pager.json on Terminus>
 terminus radio=Terminus
+terminus key=<Terminus's public key, 64 hex>
 terminus name=<this pager's own mesh name>   # sends a flood advert
 terminus who      # this pager's name and full public key
 terminus show
@@ -58,13 +61,13 @@ They're kept in NVS (namespace `terminus`), which survives a reinstall, and also
 - **Automatic updates** are off. Upstream's releases would replace this build. Settings >
   System > check for updates still works if you want upstream back.
 
-The version shows as `1.2.20-t2`.
+The version shows as `1.2.20-t3`.
 
 ## Build
 
 ```
 pio run -e t-lora-pager
-python tools/make_launcher_bin.py .pio/build/t-lora-pager squatch-terminus-1.2.20-t2-full.bin
+python tools/make_launcher_bin.py .pio/build/t-lora-pager squatch-terminus-1.2.20-t3-full.bin
 ```
 
 Copy the `-full.bin` to the Launcher SD card and install it from Launcher. It uses the

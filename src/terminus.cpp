@@ -20,7 +20,10 @@
 namespace terminus {
 
 // ---- settings ---------------------------------------------------------------------------
-struct Cfg { String home, away, token, radio; };
+struct Cfg { String home, away, token, radio, key; };   // key: Terminus's public key, hex
+#ifndef TERMINUS_PUBKEY
+#define TERMINUS_PUBKEY ""
+#endif
 static Cfg s_cfg;
 static bool s_loaded = false;
 
@@ -34,12 +37,14 @@ static Cfg& cfg() {
     s_cfg.home = "http://192.168.1.26:8098";
     s_cfg.away = s_cfg.token = "";
     s_cfg.radio = "Terminus";
+    s_cfg.key = TERMINUS_PUBKEY;
     Preferences p;
     if (p.begin("terminus", true)) {
       s_cfg.home  = p.getString("home", s_cfg.home);
       s_cfg.away  = p.getString("away", "");
       s_cfg.token = p.getString("token", "");
       s_cfg.radio = p.getString("radio", s_cfg.radio);
+      s_cfg.key   = p.getString("key", s_cfg.key);
       p.end();
     }
     if (!s_cfg.token.length() && SPIFFS.exists(FILE_PATH)) {
@@ -50,6 +55,7 @@ static Cfg& cfg() {
         s_cfg.away  = d["away"] | "";
         s_cfg.token = d["token"] | "";
         s_cfg.radio = d["radio"] | s_cfg.radio.c_str();
+        s_cfg.key   = d["key"] | s_cfg.key.c_str();
       }
       if (f) f.close();
     }
@@ -65,11 +71,12 @@ static const char* save(const char* key, const String& v) {
   else if (!strcmp(key, "away")) c.away = v;
   else if (!strcmp(key, "token")) c.token = v;
   else if (!strcmp(key, "radio")) c.radio = v;
+  else if (!strcmp(key, "key")) c.key = v;
   bool nvs = false, file = false;
   Preferences p;
   if (p.begin("terminus", false)) { nvs = p.putString(key, v) > 0 || !v.length(); p.end(); }
   JsonDocument d;
-  d["home"] = c.home; d["away"] = c.away; d["token"] = c.token; d["radio"] = c.radio;
+  d["home"] = c.home; d["away"] = c.away; d["token"] = c.token; d["radio"] = c.radio; d["key"] = c.key;
   File f = SPIFFS.open(FILE_PATH, "w");
   if (f) { file = serializeJson(d, f) > 0; f.close(); }
   s_cfg = c;
@@ -197,6 +204,9 @@ static void parse(const char* body, uint8_t via) {
   s.up = d["up"] | "";
   s.load = d["load"] | 0.0f;
   s.radio = d["radio"] | "";
+  // Terminus says its own key: remember it, so the radio commands can add it as a contact.
+  const String k = d["key"] | "";
+  if (k.length() == 64 && !k.equalsIgnoreCase(cfg().key)) save("key", k);
   s.cli = d["cli"] | false;
   s.svc.clear();
   for (JsonObjectConst o : d["svc"].as<JsonArrayConst>()) s.svc.push_back({ String(o["n"] | "?"), (bool)(o["ok"] | false) });
@@ -272,10 +282,33 @@ static bool findRadio(ContactInfo& out) {
   return false;
 }
 
+// Not a contact yet (its advert wasn't heard, or auto-add is off): add it from its
+// public key, the same way an NFC contact link does.
+static bool addRadioFromKey(ContactInfo& out) {
+  uint8_t pub[32];
+  const String& key = cfg().key;
+  if (!g_node || key.length() != 64 || !mesh::Utils::fromHex(pub, 32, key.c_str())) return false;
+  if (ContactInfo* have = g_node->contact(pub)) { out = *have; return true; }   // known under another name
+  ContactInfo ci;
+  memset(&ci, 0, sizeof(ci));
+  ci.id = mesh::Identity(pub);
+  strlcpy(ci.name, cfg().radio.c_str(), sizeof(ci.name));
+  ci.type = 1;                         // a chat node (a companion radio)
+  ci.out_path_len = OUT_PATH_UNKNOWN;  // flood until a path is learned
+  ci.lastmod = app::now();
+  if (!g_node->addContact(ci)) return false;
+  g_node->saveContactsNow();
+  ContactInfo* added = g_node->contact(pub);
+  if (!added) return false;
+  out = *added;
+  nav.toast((String("added ") + ci.name + " as a contact").c_str(), 2500);
+  return true;
+}
+
 static void radioCommand(const char* text) {
   ContactInfo c;
-  if (!findRadio(c)) {
-    nav.toast((String("no contact named ") + cfg().radio + " yet: wait for its advert").c_str(), 3500);
+  if (!findRadio(c) && !addRadioFromKey(c)) {
+    nav.toast((String("no contact named ") + cfg().radio + " and no key for it").c_str(), 3500);
     return;
   }
   const ConvKey k = ConvKey::contact(c.id.pub_key);
@@ -433,8 +466,8 @@ void usb(const char* args) {
   }
   if (!strcmp(args, "show")) {
     Cfg& c = cfg();
-    Serial.printf("[terminus] home=%s away=%s token=%s radio=%s link=%s\n", c.home.c_str(), c.away.c_str(),
-                  c.token.length() ? "set" : "not set", c.radio.c_str(), s.status.c_str());
+    Serial.printf("[terminus] home=%s away=%s token=%s radio=%s key=%.8s link=%s\n", c.home.c_str(), c.away.c_str(),
+                  c.token.length() ? "set" : "not set", c.radio.c_str(), c.key.length() ? c.key.c_str() : "none", s.status.c_str());
     return;
   }
   const char* eq = strchr(args, '=');
@@ -442,7 +475,7 @@ void usb(const char* args) {
   const String key = String(args).substring(0, eq - args);
   String v = String(eq + 1);
   v.trim();
-  if (key != "home" && key != "away" && key != "token" && key != "radio") { Serial.println("[terminus] unknown setting"); return; }
+  if (key != "home" && key != "away" && key != "token" && key != "radio" && key != "key") { Serial.println("[terminus] unknown setting"); return; }
   const char* where = save(key.c_str(), v);
   Serial.printf("[terminus] %s %s (kept in %s)\n", key.c_str(), key == "token" ? "set" : v.c_str(),
                 *where ? where : "nowhere: storage full?");
