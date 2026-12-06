@@ -16,30 +16,66 @@
 #include <Preferences.h>
 #include <ArduinoJson.h>
 #include <SPIFFS.h>
+#include <SD.h>
+#include "dataio.h"
 #include <vector>
 
 namespace terminus {
 
 // ---- settings ---------------------------------------------------------------------------
-struct Cfg { String home, away, token, radio, key, pos; };   // pos: minutes between position reports, "0" off   // key: Terminus's public key, hex
+struct Cfg { String home, away, token, radio, key, pos, bk; };   // bk: last backup to Terminus (epoch), "0" never   // pos: minutes between position reports, "0" off   // key: Terminus's public key, hex
 #ifndef TERMINUS_PUBKEY
 #define TERMINUS_PUBKEY ""
 #endif
 static Cfg s_cfg;
 static bool s_loaded = false;
 
-// Kept twice: in NVS (survives a reinstall) and in /terminus.json in the data store.
-// NVS here is shared with Launcher and every firmware it starts, and can be full
-// (seen: "nvs_open failed: NOT_ENOUGH_SPACE"), so the file is the fallback.
+// Kept three times: in NVS, in /terminus.json in the data store, and in /terminus.json
+// on the SD card. NVS here is shared with Launcher and every firmware it starts, and is
+// full on this pager (seen: "nvs_open failed: NOT_ENOUGH_SPACE"). The data store is
+// wiped by every install from Launcher. The SD copy survives both, so after a
+// reinstall the settings come back from the card (and go back into the data store).
 static const char* FILE_PATH = "/terminus.json";
+static uint32_t s_retryAt = 0;          // the card wasn't readable at the first look: look again then
+
+static bool readJson(fs::FS& fs, Cfg& c) {
+  if (!fs.exists(FILE_PATH)) return false;
+  File f = fs.open(FILE_PATH, "r");
+  if (!f) return false;
+  JsonDocument d;
+  const bool ok = !deserializeJson(d, f);
+  f.close();
+  if (!ok) return false;
+  c.home  = d["home"] | c.home.c_str();
+  c.away  = d["away"] | c.away.c_str();
+  c.token = d["token"] | c.token.c_str();
+  c.radio = d["radio"] | c.radio.c_str();
+  c.key   = d["key"] | c.key.c_str();
+  c.pos   = d["pos"] | c.pos.c_str();
+  c.bk    = d["bk"] | c.bk.c_str();
+  return true;
+}
+
+static bool writeJson(fs::FS& fs, const Cfg& c) {
+  JsonDocument d;
+  d["home"] = c.home; d["away"] = c.away; d["token"] = c.token; d["radio"] = c.radio;
+  d["key"] = c.key; d["pos"] = c.pos; d["bk"] = c.bk;
+  File f = fs.open(FILE_PATH, "w");
+  if (!f) return false;
+  const bool ok = serializeJson(d, f) > 0;
+  f.close();
+  return ok;
+}
 
 static Cfg& cfg() {
+  if (s_loaded && !s_cfg.token.length() && s_retryAt && (int32_t)(millis() - s_retryAt) >= 0) s_loaded = false;
   if (!s_loaded) {
     s_cfg.home = "http://192.168.1.26:8098";
     s_cfg.away = s_cfg.token = "";
     s_cfg.radio = "Terminus";
     s_cfg.key = TERMINUS_PUBKEY;
     s_cfg.pos = "0";
+    s_cfg.bk = "0";
     Preferences p;
     if (p.begin("terminus", true)) {
       s_cfg.home  = p.getString("home", s_cfg.home);
@@ -48,20 +84,21 @@ static Cfg& cfg() {
       s_cfg.radio = p.getString("radio", s_cfg.radio);
       s_cfg.key   = p.getString("key", s_cfg.key);
       s_cfg.pos   = p.getString("pos", s_cfg.pos);
+      s_cfg.bk    = p.getString("bk", s_cfg.bk);
       p.end();
     }
-    if (!s_cfg.token.length() && SPIFFS.exists(FILE_PATH)) {
-      File f = SPIFFS.open(FILE_PATH, "r");
-      JsonDocument d;
-      if (f && !deserializeJson(d, f)) {
-        s_cfg.home  = d["home"] | s_cfg.home.c_str();
-        s_cfg.away  = d["away"] | "";
-        s_cfg.token = d["token"] | "";
-        s_cfg.radio = d["radio"] | s_cfg.radio.c_str();
-        s_cfg.key   = d["key"] | s_cfg.key.c_str();
-        s_cfg.pos   = d["pos"] | s_cfg.pos.c_str();
+    if (!s_cfg.token.length()) readJson(SPIFFS, s_cfg);
+    s_retryAt = 0;
+    if (!s_cfg.token.length()) {
+      // After a reinstall: from the SD card, and back into the data store.
+      if (sdMount()) {
+        if (readJson(SD, s_cfg) && s_cfg.token.length()) {
+          writeJson(SPIFFS, s_cfg);
+          Serial.println("[terminus] settings restored from the sd card");
+        }
+      } else {
+        s_retryAt = (millis() + 30000) | 1;     // the card may not be up yet
       }
-      if (f) f.close();
     }
     s_loaded = true;
   }
@@ -77,21 +114,26 @@ static const char* save(const char* key, const String& v) {
   else if (!strcmp(key, "radio")) c.radio = v;
   else if (!strcmp(key, "key")) c.key = v;
   else if (!strcmp(key, "pos")) c.pos = v;
-  bool nvs = false, file = false;
+  else if (!strcmp(key, "bk")) c.bk = v;
+  bool nvs = false;
   Preferences p;
   if (p.begin("terminus", false)) { nvs = p.putString(key, v) > 0 || !v.length(); p.end(); }
-  JsonDocument d;
-  d["home"] = c.home; d["away"] = c.away; d["token"] = c.token; d["radio"] = c.radio; d["key"] = c.key; d["pos"] = c.pos;
-  File f = SPIFFS.open(FILE_PATH, "w");
-  if (f) { file = serializeJson(d, f) > 0; f.close(); }
+  const bool file = writeJson(SPIFFS, c);
+  bool sd = false;
+  if (sdMount()) { sd = writeJson(SD, c); if (!sd) sdWriteFailed("terminus settings"); }
   s_cfg = c;
   s_loaded = true;
-  return nvs && file ? "nvs+file" : nvs ? "nvs" : file ? "file" : "";
+  static char where[24];
+  where[0] = 0;
+  if (nvs) strlcat(where, "nvs ", sizeof(where));
+  if (file) strlcat(where, "store ", sizeof(where));
+  if (sd) strlcat(where, "sd", sizeof(where));
+  return where;
 }
 
 // ---- the request task ---------------------------------------------------------------------
-enum Kind : uint8_t { GET_STATE, SEND, POS };   // POS: r.text holds the JSON body
-struct Req { Kind kind; bool awayOnly; char to[72]; char text[168]; char home[100], away[100], token[72]; };   // settings copied in: the task never reads cfg()
+enum Kind : uint8_t { GET_STATE, SEND, POS, BACKUP };   // POS: r.text holds the JSON body; BACKUP: r.blob (PSRAM, the task frees it)
+struct Req { Kind kind; bool awayOnly; char* blob; size_t blobLen; char to[72]; char text[168]; char home[100], away[100], token[72]; };   // settings copied in: the task never reads cfg()
 struct Done { Kind kind; int code; uint8_t via; char* body; };   // via: 0 none, 1 home, 2 away; body in PSRAM (free it)
 
 static QueueHandle_t s_reqQ = nullptr, s_doneQ = nullptr;
@@ -106,7 +148,7 @@ static int request(const String& base, const String& token, const Req& r, char**
   if (https && heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 48 * 1024) return -99;
   String url = base;
   while (url.endsWith("/")) url.remove(url.length() - 1);
-  url += r.kind == GET_STATE ? "/pager/state" : r.kind == SEND ? "/pager/send" : "/pager/pos";
+  url += r.kind == GET_STATE ? "/pager/state" : r.kind == SEND ? "/pager/send" : r.kind == POS ? "/pager/pos" : "/pager/backup";
   WiFiClient plain;
   TlsClient secure;
   if (https) secure.setCACert(TERMINUS_CA);     // the token goes in this request: check who we're talking to
@@ -116,7 +158,11 @@ static int request(const String& base, const String& token, const Req& r, char**
   if (!(https ? http.begin(secure, url) : http.begin(plain, url))) return -1;
   http.addHeader("Authorization", "Bearer " + token);
   int code;
-  if (r.kind == POS) {
+  if (r.kind == BACKUP) {
+    http.setTimeout(30000);
+    http.addHeader("Content-Type", "application/json");
+    code = http.POST((uint8_t*)r.blob, r.blobLen);
+  } else if (r.kind == POS) {
     http.addHeader("Content-Type", "application/json");
     code = http.POST((uint8_t*)r.text, strlen(r.text));
   } else if (r.kind == SEND) {
@@ -165,6 +211,7 @@ static void task(void*) {
         d.code = code;
       }
     }
+    if (r.blob) { free(r.blob); r.blob = nullptr; }
     if (xQueueSend(s_doneQ, &d, pdMS_TO_TICKS(2000)) != pdTRUE && d.body) free(d.body);
     s_busy = false;
   }
@@ -296,12 +343,153 @@ static void posTick() {
   sendPosition(false);
 }
 
+// ---- backups to Terminus ------------------------------------------------------------------------
+// The same MeshCore export as Settings > Backups > export (name, keys, radio, position,
+// channels, contacts), built in PSRAM instead of on the card, then POST /pager/backup.
+// Terminus keeps dated copies in ~/backups/pager. To restore: copy one to the SD card
+// as meshcore-backup.json before a first install, or import it in the MeshCore app.
+// Once a day while on Wi-Fi (an hour after boot at the earliest), and on request.
+class PsBuf : public Print {
+public:
+  char* p = nullptr; size_t n = 0, cap = 0; bool bad = false;
+  size_t write(uint8_t c) override { return write(&c, 1); }
+  size_t write(const uint8_t* b, size_t len) override {
+    if (bad) return 0;
+    if (n + len + 1 > cap) {
+      size_t nc = cap ? cap * 2 : 16384;
+      while (nc < n + len + 1) nc *= 2;
+      char* q = (char*)heap_caps_realloc(p, nc, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      if (!q) { bad = true; return 0; }
+      p = q; cap = nc;
+    }
+    memcpy(p + n, b, len);
+    n += len;
+    p[n] = 0;
+    return len;
+  }
+};
+
+static void jstr(Print& o, const char* s) {
+  o.print('"');
+  for (; *s; s++) {
+    const char c = *s;
+    if (c == '"' || c == '\\') { o.print('\\'); o.print(c); }
+    else if ((uint8_t)c < 0x20) o.printf("\\u%04x", (uint8_t)c);
+    else o.print(c);
+  }
+  o.print('"');
+}
+
+static bool buildExport(PsBuf& o, uint16_t& contacts) {
+  if (!g_node) return false;
+  NodePrefs& p = g_node->prefs();
+  char hex[129];
+  uint8_t key[96];
+  o.print("{\n  \"name\": "); jstr(o, p.node_name);
+  mesh::Utils::toHex(hex, g_node->self_id.pub_key, 32);
+  o.printf(",\n  \"public_key\": \"%s\",\n", hex);
+  g_node->self_id.writeTo(key, sizeof(key));
+  mesh::Utils::toHex(hex, key, 64);
+  memset(key, 0, sizeof(key));
+  o.printf("  \"private_key\": \"%s\",\n", hex);
+  memset(hex, 0, sizeof(hex));
+  o.printf("  \"radio_settings\": {\"frequency\": %.4f, \"bandwidth\": %.2f, \"spreading_factor\": %u, "
+           "\"coding_rate\": %u, \"tx_power\": %d},\n", p.freq, p.bw, p.sf, p.cr, p.tx_power_dbm);
+  o.printf("  \"position_settings\": {\"latitude\": %.6f, \"longitude\": %.6f},\n", p.node_lat, p.node_lon);
+  o.printf("  \"other_settings\": {\"manual_add_contacts\": %u, \"advert_location_policy\": %u},\n",
+           p.manual_add_contacts, p.advert_loc_policy);
+  o.printf("  \"firmware\": \"%s\",\n  \"exported_at\": %lu,\n", FW_VERSION, (unsigned long)app::now());
+  o.print("  \"channels\": [");
+  bool first = true;
+  for (int i = 0; i < MAX_GROUP_CHANNELS; i++) {
+    ChannelDetails ch;
+    if (!g_node->getChannel(i, ch) || !ch.name[0]) continue;
+    mesh::Utils::toHex(hex, ch.channel.secret, 16);
+    o.print(first ? "\n    {\"name\": " : ",\n    {\"name\": ");
+    jstr(o, ch.name);
+    o.printf(", \"secret\": \"%s\"}", hex);
+    first = false;
+  }
+  o.print("\n  ],\n  \"contacts\": [");
+  first = true;
+  contacts = 0;
+  ContactsIterator it = g_node->startContactsIterator();
+  ContactInfo c;
+  while (it.hasNext(g_node, c)) {
+    if (!c.type) continue;
+    mesh::Utils::toHex(hex, c.id.pub_key, 32);
+    o.print(first ? "\n    {\"type\": " : ",\n    {\"type\": ");
+    o.printf("%u, \"name\": ", c.type);
+    jstr(o, c.name);
+    o.printf(", \"custom_name\": null, \"public_key\": \"%s\", \"flags\": %u, \"latitude\": \"%.6f\", "
+             "\"longitude\": \"%.6f\", \"last_advert\": %lu, \"last_modified\": %lu, \"out_path\": null}",
+             hex, c.flags, c.gps_lat / 1e6, c.gps_lon / 1e6,
+             (unsigned long)c.last_advert_timestamp, (unsigned long)c.lastmod);
+    first = false;
+    contacts++;
+  }
+  o.print("\n  ]\n}\n");
+  return !o.bad;
+}
+
+static String s_bkLast = "not yet";
+static bool s_bkPending = false;
+static uint32_t s_bkTried = 0;
+
+static String backupStatus() {
+  const uint32_t t = cfg().bk.toInt();
+  if (s_bkPending) return "sending...";
+  if (t && app::timeValid() && !s_bkLast.startsWith("failed")) {
+    const String a = timeAgo(t);
+    return a == "now" ? String("just now") : String("last ") + a + " ago";
+  }
+  return s_bkLast;
+}
+
+static bool backupNow() {
+  if (s_bkPending) { s_bkLast = "already sending"; return false; }
+  if (!wifi::connected()) { s_bkLast = "failed: wi-fi is off"; s_gen++; return false; }
+  if (!cfg().token.length()) { s_bkLast = "failed: no token"; s_gen++; return false; }
+  s_bkTried = millis();
+  PsBuf o;
+  uint16_t n = 0;
+  if (!buildExport(o, n)) { if (o.p) free(o.p); s_bkLast = "failed: out of memory"; s_gen++; return false; }
+  Req r{};
+  r.kind = BACKUP;
+  r.blob = o.p;
+  r.blobLen = o.n;
+  if (!ask(r)) { free(o.p); s_bkLast = "failed: busy, try again"; s_gen++; return false; }
+  s_bkPending = true;
+  s_bkLast = String("sending ") + n + " contacts...";
+  s_gen++;
+  return true;
+}
+
+static void backupTick() {
+  if (s_bkPending || !wifi::connected() || !cfg().token.length() || !app::timeValid()) return;
+  if (millis() < 3600000UL) return;                            // not in the first hour after a start
+  if (s_bkTried && millis() - s_bkTried < 3600000UL) return;   // a failed try waits an hour
+  const uint32_t last = cfg().bk.toInt();
+  if (last && app::now() - last < 86400UL) return;
+  backupNow();
+}
+
 void tick() {
   posTick();
+  backupTick();
   if (!s_doneQ) return;
   Done d;
   while (xQueueReceive(s_doneQ, &d, 0) == pdTRUE) {
-    if (d.kind == POS) {
+    if (d.kind == BACKUP) {
+      s_bkPending = false;
+      if (d.code == 200) {
+        save("bk", String(app::now()));
+        s_bkLast = String("backed up over ") + viaName(d.via);
+      } else {
+        s_bkLast = String("failed: ") + failText(d.code);
+      }
+      Serial.printf("[terminus] backup: http %d: %s\n", d.code, s_bkLast.c_str());
+    } else if (d.kind == POS) {
       const bool force = s_posPendingWifi == 2;
       s_posPendingWifi = 0;
       if (d.code == 200) { s_posAt = millis(); s_posLast = String("sent over ") + viaName(d.via) + ", " + clockText(app::now()); }
@@ -508,6 +696,10 @@ private:
     info("gps", [] { return havePosition() ? String(gps.fix().satellites) + " satellites" : String(gps.started() ? "no fix yet" : "off"); });
     action("send position now", [] { sendPosition(true); nav.toast("sending position..."); });
 
+    header("backup to terminus");
+    info("backup", [] { return backupStatus(); });
+    action("back up now", [] { nav.toast(backupNow() ? "backing up to terminus..." : s_bkLast.c_str()); });
+
     header("over lora");
     action("ping terminus", [] { radioCommand("ping"); });
     action("terminus status", [] { radioCommand("status"); });
@@ -577,10 +769,14 @@ void usb(const char* args) {
     Serial.printf("[terminus] test: %s\n", s.status.c_str());
     return;
   }
+  if (!strcmp(args, "backup")) {
+    Serial.printf("[terminus] backup: %s\n", backupNow() ? "sending..." : s_bkLast.c_str());
+    return;
+  }
   if (!strcmp(args, "show")) {
     Cfg& c = cfg();
-    Serial.printf("[terminus] home=%s away=%s token=%s radio=%s key=%.8s pos=%s last=%s link=%s\n", c.home.c_str(), c.away.c_str(),
-                  c.token.length() ? "set" : "not set", c.radio.c_str(), c.key.length() ? c.key.c_str() : "none", c.pos.c_str(), s_posLast.c_str(), s.status.c_str());
+    Serial.printf("[terminus] home=%s away=%s token=%s radio=%s key=%.8s pos=%s last=%s backup=%s link=%s\n", c.home.c_str(), c.away.c_str(),
+                  c.token.length() ? "set" : "not set", c.radio.c_str(), c.key.length() ? c.key.c_str() : "none", c.pos.c_str(), s_posLast.c_str(), backupStatus().c_str(), s.status.c_str());
     return;
   }
   const char* eq = strchr(args, '=');

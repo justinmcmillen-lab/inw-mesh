@@ -52,6 +52,18 @@ Terminus stores the reports in `~/meshcore/positions.jsonl` and shows them on it
 (`http://<terminus>:8095/map`, tailnet only): the track, the latest position, and every
 contact that shares a position in its adverts. *send position now* sends one at once.
 
+### Backup to Terminus
+
+Once a day on Wi-Fi (not in the first hour after a start), and from *back up now*, the
+pager sends Terminus its MeshCore export: name, public **and private** key, radio and
+position settings, channels with their secrets, and contacts. It's the same format as
+Settings › Backups › export, but built in memory so no export files pile up on the card.
+Terminus keeps the newest 30 in `~/backups/pager/` (folder 700, files 600).
+
+To restore after a lost or wiped pager, copy one onto the SD card as
+`meshcore-backup.json` before a first install (Squatch imports it on its first start),
+or import it in the MeshCore app.
+
 ### Settings
 
 Under Tools > terminus > *setup*, or over USB (115200 baud, pager unlocked):
@@ -65,11 +77,12 @@ terminus key=<Terminus's public key, 64 hex>
 terminus name=<this pager's own mesh name>   # sends a flood advert
 terminus who      # this pager's name and full public key
 terminus pos=5    # share position every 5 minutes (0 = off)
+terminus backup   # send a backup to Terminus now
 terminus test     # one request to Terminus, result printed ("test home" / "test away" for one route)
 terminus show
 ```
 
-They're kept in NVS (namespace `terminus`), which survives a reinstall, and also in `/terminus.json` in the data store. NVS is shared with Launcher and can be full. These USB commands work in the release build; most of upstream's USB commands are developer-build only.
+They're kept in three places: NVS (namespace `terminus`), `/terminus.json` in the data store, and `/terminus.json` on the **SD card**. NVS is shared with Launcher and can be full, and the data store is wiped by every Launcher install, so after a reinstall the settings come back from the card. The card copy holds the token, like Squatch's own SD backups hold the node's keys. These USB commands work in the release build; most of upstream's USB commands are developer-build only.
 
 ## Removed for this fork (`TERMINUS_FORK=1`)
 
@@ -78,13 +91,13 @@ They're kept in NVS (namespace `terminus`), which survives a reinstall, and also
 - **Automatic updates** are off. Upstream's releases would replace this build. Settings >
   System > check for updates still works if you want upstream back.
 
-The version shows as `1.2.20-t5`.
+The version shows as `1.2.20-t6`.
 
 ## Build
 
 ```
 pio run -e t-lora-pager
-python tools/make_launcher_bin.py .pio/build/t-lora-pager squatch-terminus-1.2.20-t5-full.bin
+python tools/make_launcher_bin.py .pio/build/t-lora-pager squatch-terminus-1.2.20-t6-full.bin
 ```
 
 Copy the `-full.bin` to the Launcher SD card and install it from Launcher. It uses the
