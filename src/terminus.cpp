@@ -6,6 +6,8 @@
 
 #include "terminus.h"
 #include "terminus_ca.h"
+#include "voicenotes.h"
+#include "voice_util.h"
 #include "app.h"
 #include "node.h"
 #include "history.h"
@@ -23,7 +25,7 @@
 namespace terminus {
 
 // ---- settings ---------------------------------------------------------------------------
-struct Cfg { String home, away, token, radio, key, pos, bk; };   // bk: last backup to Terminus (epoch), "0" never   // pos: minutes between position reports, "0" off   // key: Terminus's public key, hex
+struct Cfg { String home, away, token, radio, key, pos, bk, vn; };   // vn: minutes between looks for voice notes, "0" off   // bk: last backup to Terminus (epoch), "0" never   // pos: minutes between position reports, "0" off   // key: Terminus's public key, hex
 #ifndef TERMINUS_PUBKEY
 #define TERMINUS_PUBKEY ""
 #endif
@@ -53,13 +55,14 @@ static bool readJson(fs::FS& fs, Cfg& c) {
   c.key   = d["key"] | c.key.c_str();
   c.pos   = d["pos"] | c.pos.c_str();
   c.bk    = d["bk"] | c.bk.c_str();
+  c.vn    = d["vn"] | c.vn.c_str();
   return true;
 }
 
 static bool writeJson(fs::FS& fs, const Cfg& c) {
   JsonDocument d;
   d["home"] = c.home; d["away"] = c.away; d["token"] = c.token; d["radio"] = c.radio;
-  d["key"] = c.key; d["pos"] = c.pos; d["bk"] = c.bk;
+  d["key"] = c.key; d["pos"] = c.pos; d["bk"] = c.bk; d["vn"] = c.vn;
   File f = fs.open(FILE_PATH, "w");
   if (!f) return false;
   const bool ok = serializeJson(d, f) > 0;
@@ -76,6 +79,7 @@ static Cfg& cfg() {
     s_cfg.key = TERMINUS_PUBKEY;
     s_cfg.pos = "0";
     s_cfg.bk = "0";
+    s_cfg.vn = "1";
     Preferences p;
     if (p.begin("terminus", true)) {
       s_cfg.home  = p.getString("home", s_cfg.home);
@@ -85,6 +89,7 @@ static Cfg& cfg() {
       s_cfg.key   = p.getString("key", s_cfg.key);
       s_cfg.pos   = p.getString("pos", s_cfg.pos);
       s_cfg.bk    = p.getString("bk", s_cfg.bk);
+      s_cfg.vn    = p.getString("vn", s_cfg.vn);
       p.end();
     }
     if (!s_cfg.token.length()) readJson(SPIFFS, s_cfg);
@@ -115,6 +120,7 @@ static const char* save(const char* key, const String& v) {
   else if (!strcmp(key, "key")) c.key = v;
   else if (!strcmp(key, "pos")) c.pos = v;
   else if (!strcmp(key, "bk")) c.bk = v;
+  else if (!strcmp(key, "vn")) c.vn = v;
   bool nvs = false;
   Preferences p;
   if (p.begin("terminus", false)) { nvs = p.putString(key, v) > 0 || !v.length(); p.end(); }
@@ -132,23 +138,26 @@ static const char* save(const char* key, const String& v) {
 }
 
 // ---- the request task ---------------------------------------------------------------------
-enum Kind : uint8_t { GET_STATE, SEND, POS, BACKUP };   // POS: r.text holds the JSON body; BACKUP: r.blob (PSRAM, the task frees it)
+enum Kind : uint8_t { GET_STATE, SEND, POS, BACKUP, VOICE_LIST, VOICE_GET, VOICE_DONE };   // VOICE_*: in voicenotes::Ask's order; r.to holds the note's id   // POS: r.text holds the JSON body; BACKUP: r.blob (PSRAM, the task frees it)
 struct Req { Kind kind; bool awayOnly; char* blob; size_t blobLen; char to[72]; char text[168]; char home[100], away[100], token[72]; };   // settings copied in: the task never reads cfg()
-struct Done { Kind kind; int code; uint8_t via; char* body; };   // via: 0 none, 1 home, 2 away; body in PSRAM (free it)
+struct Done { Kind kind; int code; uint8_t via; char* body; size_t len; };   // via: 0 none, 1 home, 2 away; body in PSRAM (free it)
 
 static QueueHandle_t s_reqQ = nullptr, s_doneQ = nullptr;
 static volatile bool s_busy = false;
 static uint8_t s_lastGood = 1;        // which URL answered last; tried first next time
 
 // One request to one base URL. Returns the HTTP code (negative: couldn't connect).
-static int request(const String& base, const String& token, const Req& r, char** body) {
+static int request(const String& base, const String& token, const Req& r, char** body, size_t* len) {
   *body = nullptr;
+  *len = 0;
   if (!base.length()) return -1;
   const bool https = base.startsWith("https");
   if (https && heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 48 * 1024) return -99;
   String url = base;
   while (url.endsWith("/")) url.remove(url.length() - 1);
-  url += r.kind == GET_STATE ? "/pager/state" : r.kind == SEND ? "/pager/send" : r.kind == POS ? "/pager/pos" : "/pager/backup";
+  url += r.kind == GET_STATE ? "/pager/state" : r.kind == SEND ? "/pager/send" : r.kind == POS ? "/pager/pos" : r.kind == BACKUP ? "/pager/backup" : "/pager/voice";
+  if (r.kind == VOICE_GET || r.kind == VOICE_DONE) { url += "/"; url += r.to; }
+  if (r.kind == VOICE_DONE) url += "/done";
   WiFiClient plain;
   TlsClient secure;
   if (https) secure.setCACert(TERMINUS_CA);     // the token goes in this request: check who we're talking to
@@ -173,14 +182,35 @@ static int request(const String& base, const String& token, const Req& r, char**
     serializeJson(d, j);
     http.addHeader("Content-Type", "application/json");
     code = http.POST(j);
+  } else if (r.kind == VOICE_DONE) {
+    code = http.POST((uint8_t*)"{}", 2);
   } else {
     code = http.GET();
+  }
+  if (r.kind == VOICE_GET && code == 200) {       // up to 1 MB: straight into PSRAM, never through a String
+    const int size = http.getSize();
+    WiFiClient* in = http.getStreamPtr();
+    char* buf = in && size > 0 && size <= (int)voice::MAX_BYTES ? (char*)heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : nullptr;
+    int at = 0;
+    const uint32_t start = millis();
+    uint32_t heard = start;
+    while (buf && at < size && millis() - heard < 8000 && millis() - start < 90000) {
+      const int ready = in->available();
+      const int got = ready > 0 ? in->read((uint8_t*)buf + at, min(min(ready, size - at), 4096)) : 0;
+      if (got > 0) { at += got; heard = millis(); }
+      else if (!in->connected()) break;
+      else vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    http.end();
+    if (buf && at == size) { *body = buf; *len = size; return 200; }
+    if (buf) free(buf);
+    return -98;                                    // cut off (or no memory): the note stays on Terminus
   }
   if (code > 0) {
     const String s = http.getString();
     if (s.length() && s.length() < 24 * 1024) {
       *body = (char*)heap_caps_malloc(s.length() + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-      if (*body) memcpy(*body, s.c_str(), s.length() + 1);
+      if (*body) { memcpy(*body, s.c_str(), s.length() + 1); *len = s.length(); }
     }
   }
   http.end();
@@ -193,7 +223,7 @@ static void task(void*) {
     if (xQueueReceive(s_reqQ, &r, portMAX_DELAY) != pdTRUE) continue;
     s_busy = true;
     const String home = r.home, away = r.away, token = r.token;
-    Done d{ r.kind, -1, 0, nullptr };
+    Done d{ r.kind, -1, 0, nullptr, 0 };
     if (wifi::connected() && token.length()) {
       const uint8_t order[2] = { r.awayOnly ? (uint8_t)2 : s_lastGood, r.awayOnly ? (uint8_t)0 : (uint8_t)(3 - s_lastGood) };
       for (uint8_t via : order) {
@@ -201,9 +231,10 @@ static void task(void*) {
         const String& base = via == 1 ? home : away;
         if (!base.length()) continue;
         char* body = nullptr;
-        const int code = request(base, token, r, &body);
+        size_t len = 0;
+        const int code = request(base, token, r, &body, &len);
         if (code > 0) {                  // it answered (even 401): don't try the other
-          d.code = code; d.via = via; d.body = body;
+          d.code = code; d.via = via; d.body = body; d.len = len;
           if (code < 500) s_lastGood = via;
           break;
         }
@@ -282,6 +313,7 @@ static String failText(int code) {
   if (!cfg().token.length()) return "no token: setup below";
   if (code == 401) return "terminus refused the token";
   if (code == -99) return "low memory for https, try again";
+  if (code == -98) return "the download was cut off";
   if (code <= 0) return "can't reach terminus (home or away)";
   return String("terminus answered ") + code;
 }
@@ -480,6 +512,10 @@ void tick() {
   if (!s_doneQ) return;
   Done d;
   while (xQueueReceive(s_doneQ, &d, 0) == pdTRUE) {
+    if (d.kind >= VOICE_LIST) {                    // theirs, with the body
+      voicenotes::answer((voicenotes::Ask)(d.kind - VOICE_LIST), d.code, d.body, d.len, failText(d.code).c_str());
+      continue;
+    }
     if (d.kind == BACKUP) {
       s_bkPending = false;
       if (d.code == 200) {
@@ -518,6 +554,17 @@ void tick() {
     s_gen++;
   }
 }
+
+// ---- for voicenotes.cpp -------------------------------------------------------------------------
+bool linked() { return cfg().token.length() > 0; }
+bool askVoice(uint8_t what, const char* id) {
+  Req r{};
+  r.kind = (Kind)(VOICE_LIST + what);
+  strlcpy(r.to, id, sizeof(r.to));
+  return ask(r);
+}
+int voiceMins() { return cfg().vn.toInt(); }
+void setVoiceMins(int mins) { save("vn", String(mins)); }
 
 static void refresh() {
   if (!wifi::connected()) { s.status = "wi-fi is off or not connected"; s_gen++; return; }
@@ -769,6 +816,7 @@ void usb(const char* args) {
     Serial.printf("[terminus] test: %s\n", s.status.c_str());
     return;
   }
+  if (!strncmp(args, "voice", 5) && (!args[5] || args[5] == ' ')) { voicenotes::usb(args[5] ? args + 6 : ""); return; }
   if (!strcmp(args, "backup")) {
     Serial.printf("[terminus] backup: %s\n", backupNow() ? "sending..." : s_bkLast.c_str());
     return;

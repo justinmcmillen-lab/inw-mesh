@@ -57,6 +57,7 @@ namespace app {
   void     applyTheme();          // colours, tick and vibration of ui_settings.themeId
   const ThemeSpec& themeSpec();
   void     testNotify();
+  void     alertVoice(const char* title, const char* text);   // a voice note came: as for a DM (quiet hours and face down count)
   void     lock();                // show the lock face
   void     reboot();
   void     rebootDiscard();          // restart WITHOUT saving contacts (after deleting them on purpose)

@@ -22,4 +22,10 @@ namespace terminus {
   void tick();                     // from loop: picks up finished requests
   void open();                     // the Terminus screen (Tools)
   void usb(const char* args);      // the "terminus ..." USB command
+
+  // For voicenotes.cpp, which shares this link, its token and its settings file.
+  bool linked();                                   // there is a token
+  bool askVoice(uint8_t what, const char* id);     // a voicenotes::Ask; the answer goes to voicenotes::answer()
+  int  voiceMins();                                // look for voice notes this often; 0 = only when asked
+  void setVoiceMins(int mins);
 }

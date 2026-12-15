@@ -198,7 +198,28 @@ static const char* const THEMED[][N_THEMED] = {
     "The lights on the tower aren't just for show.",
     "Nice list: everyone who relays.",
     "Peace on earth. Packets on the air.",
-    "Cold drains batteries. Keep yours in a pocket." }
+    "Cold drains batteries. Keep yours in a pocket." },
+  // Panhandle
+  { "Chimney Rock: the original line-of-sight repeater.",
+    "Out here the horizon is the range limit.",
+    "Scotts Bluff has the best view in the Panhandle. Ask any antenna.",
+    "Wind's out of the northwest. Packets too.",
+    "Two hops to Gering, three to Alliance.",
+    "Tumbleweed says hi. It's just passing through.",
+    "Pioneers took months on the Oregon Trail. Your message took a second.",
+    "Pump jack nods. Message acked.",
+    "Sandhill cranes don't need a mesh. They just holler.",
+    "Big sky, small battery. Charge up.",
+    "No cell service? That's what the mesh is for.",
+    "Cattle on the hill, repeater on the bluff.",
+    "Howdy from the Nebraska Panhandle.",
+    "Windmill's turning. So is the radio.",
+    "Somewhere between Bridgeport and Harrisburg, a node heard you.",
+    "Sunset over the North Platte. Signal's good.",
+    "Fence line to fence line, the mesh reaches.",
+    "Highest point in Nebraska? Great spot for a repeater.",
+    "Hold onto your hat. It's windy out here.",
+    "Happy trails, partner." }
 };
 static constexpr int N_GENERAL = sizeof(GENERAL) / sizeof(GENERAL[0]);
 static constexpr int N_MORE = sizeof(MORE) / sizeof(MORE[0]);
@@ -274,7 +295,7 @@ const char* quipNext() {
     k -= N_MORE;
     if (k < N_THEMED) {
       const uint8_t s = nav.theme().style;
-      return THEMED[nav.theme().scene == SCENE_HALLOWEEN ? 4 : nav.theme().scene == SCENE_SQUATCHMAS ? 5 : s < 4 ? s : 0][k];
+      return THEMED[nav.theme().scene == SCENE_HALLOWEEN ? 4 : nav.theme().scene == SCENE_SQUATCHMAS ? 5 : nav.theme().scene == SCENE_PANHANDLE ? 6 : s < 4 ? s : 0][k];
     }
     if (liveLine(k - N_THEMED, line, sizeof(line))) return line;
   }

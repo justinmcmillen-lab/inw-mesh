@@ -78,6 +78,17 @@ namespace tunes {
   static const ToneStep SQM_MEN[]  = {{587, 330}, {523, 110}, {494, 220}, {440, 220}, {392, 460}};
   static const ToneStep SQM_CHG[]  = {{1047, 90}, {1319, 90}, {1568, 90}, {2093, 360}};
 
+  // Panhandle: the West. Start-up is "Home on the Range" (1870s, out of copyright);
+  // a message is a horse's clip-clop and a guitar twang; a direct message is a freight
+  // train's whistle (the Union Pacific runs along the North Platte); a mention is a
+  // yodel; the charger is a harmonica run.
+  static const ToneStep PAN_BOOT[] = {{392, 180}, {392, 180}, {523, 360}, {587, 180}, {659, 360}, {523, 180},
+                                      {494, 240}, {440, 240}, {698, 240}, {698, 180}, {698, 520}};
+  static const ToneStep PAN_MSG[]  = {{220, 45}, {0, 70}, {165, 45}, {0, 110}, {659, 260, 622}};
+  static const ToneStep PAN_DM[]   = {{554, 320, 587}, {0, 70}, {587, 560, 523}};
+  static const ToneStep PAN_MEN[]  = {{392, 110}, {784, 140}, {0, 30}, {392, 110}, {784, 140}, {0, 30}, {659, 120}, {523, 320}};
+  static const ToneStep PAN_CHG[]  = {{262, 90}, {330, 90}, {392, 90}, {523, 260}};
+
   #define J(name, steps, wave, bell) static const Jingle name = {#name, steps, sizeof(steps) / sizeof(steps[0]), wave, bell}
   J(INW_BOOT_J, INW_BOOT, WAVE_SINE, false);
   J(INW_MSG_J,  INW_MSG,  WAVE_SINE, false);
@@ -109,6 +120,11 @@ namespace tunes {
   J(SQM_DM_J,   SQM_DM,   WAVE_CHIME, true);
   J(SQM_MEN_J,  SQM_MEN,  WAVE_CHIME, true);
   J(SQM_CHG_J,  SQM_CHG,  WAVE_CHIME, true);
+  J(PAN_BOOT_J, PAN_BOOT, WAVE_TRIANGLE, false);
+  J(PAN_MSG_J,  PAN_MSG,  WAVE_TRIANGLE, true);
+  J(PAN_DM_J,   PAN_DM,   WAVE_SINE, false);
+  J(PAN_MEN_J,  PAN_MEN,  WAVE_TRIANGLE, false);
+  J(PAN_CHG_J,  PAN_CHG,  WAVE_SQUARE, false);
   #undef J
 }
 
@@ -174,5 +190,16 @@ static const ThemeSpec THEMES[] = {
     {{14, 0x80 | 10, 47, 0x80 | 6, 47, 0x80 | 6, 47}, 7},
     {{14, 0x80 | 12, 14, 0x80 | 12, 14, 0x80 | 20, 47}, 7},
     7, 0x40, &tunes::SQM_CHG_J, SCENE_SQUATCHMAS },
+  // Panhandle: western Nebraska at dusk (scene_panhandle.h), the Squatch look's cards and
+  // screen changes. Wheat gold accent on a dusk sky, sunset orange for what's unread.
+  { "Panhandle", "western Nebraska at dusk: Chimney Rock, bluffs, cattle",
+    { 0x0d121c, 0x161d2b, 0x2a3346, 0xf0b54a, 0x8a5a33, 0xece2cf, 0x8f8a80, 0xff8a4a,
+      0xe0533d, 0xfffaf0, 0x1a2130, 0x3a2a14, 0x8eb8ea, 0x222c3e, 0x3d2410 },
+    STYLE_INW, &tunes::PAN_BOOT_J, &tunes::PAN_MSG_J, &tunes::PAN_DM_J, &tunes::PAN_MEN_J,
+    // Hoofbeats: clip-clop, clip-clop.
+    {{47, 0x80 | 8, 47}, 3},
+    {{47, 0x80 | 8, 47, 0x80 | 25, 47, 0x80 | 8, 47}, 7},
+    {{14, 0x80 | 12, 47, 0x80 | 8, 47, 0x80 | 8, 14}, 7},
+    7, 0x40, &tunes::PAN_CHG_J, SCENE_PANHANDLE },
 };
 static constexpr uint8_t THEME_COUNT = sizeof(THEMES) / sizeof(THEMES[0]);

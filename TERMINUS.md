@@ -64,6 +64,29 @@ To restore after a lost or wiped pager, copy one onto the SD card as
 `meshcore-backup.json` before a first install (Squatch imports it on its first start),
 or import it in the MeshCore app.
 
+### Voice notes (t8)
+
+Tools › **voice notes**. The Cardputer (Voice Notes app or Zero Bot) and the Whisplay (Zero Bot)
+send a recording of up to 30 s to Terminus, which holds it for the pager. The pager looks
+every minute while on Wi-Fi (*check every*: off, 1, 2, 5, 10, 30), downloads each note to
+`/voice` on the **SD card** (required), tells Terminus it has it, and alerts as for a DM.
+**A push of the roller plays a new note** (t10) on the lock and home screens and with the screen
+off, oldest first; a push while it plays stops it. Those screens say so while a note waits. On
+other screens the roller keeps its own job, and with sounds off it never plays. In the list,
+press a note to play it, press again to stop. Played notes move to `/voice/played`; the last
+20 are kept. Nothing is fetched twice, and Terminus keeps a note until it's safely on the card.
+
+Code: `src/voicenotes.*`, `src/voice_util.h`, `JinglePlayer::playPcm` in `src/audio_jingle.h`.
+Tests that run on a computer: `sh tools/test_voicenotes.sh` and `tools/test_voice_util.cpp`.
+
+### Wi-Fi networks (t9)
+
+Saved networks are also kept in `/wifi.bin` in the data store (`src/wifi_store.h`), because NVS is
+shared with Launcher, is full on this pager, and lost them at every restart. They're never copied
+to the SD card (the passwords would be readable there), so after an install from Launcher, which
+wipes the data store, join Wi-Fi again if NVS had no room for them. Test:
+`tools/test_wifi_store.cpp`.
+
 ### Settings
 
 Under Tools > terminus > *setup*, or over USB (115200 baud, pager unlocked):
@@ -79,6 +102,7 @@ terminus who      # this pager's name and full public key
 terminus pos=5    # share position every 5 minutes (0 = off)
 terminus backup   # send a backup to Terminus now
 terminus test     # one request to Terminus, result printed ("test home" / "test away" for one route)
+terminus voice    # list the voice notes and look for new ones ("terminus voice play" plays one)
 terminus show
 ```
 
@@ -91,13 +115,23 @@ They're kept in three places: NVS (namespace `terminus`), `/terminus.json` in th
 - **Automatic updates** are off. Upstream's releases would replace this build. Settings >
   System > check for updates still works if you want upstream back.
 
-The version shows as `1.2.20-t6`.
+- **Panhandle theme** (t7): western Nebraska at dusk. The lock scene changes place each
+  time the screen comes on: Chimney Rock at sunset, Scotts Bluff with wagons on the Oregon
+  Trail, an oil field of nodding pump jacks, or the Sandhills with a windmill, cattle and
+  sandhill cranes. The sasquatch wears a cowboy hat and bandana. Its tunes are "Home on the
+  Range" at start-up, clip-clop for a message, a train whistle for a DM, a yodel for a
+  mention. The Chimney Rock outline, bluffs and pump jacks come from Pocket Tally's
+  scenery. Code: `src/scene_panhandle.h`, the `prairie` namespace and the hat in
+  `src/mascot.h`, the entry in `src/themes.h`, quips in `src/quips.cpp`. It's the 7th
+  built-in theme, so a theme of your own moves up one number.
+
+The version shows as `1.2.20-t10`.
 
 ## Build
 
 ```
 pio run -e t-lora-pager
-python tools/make_launcher_bin.py .pio/build/t-lora-pager squatch-terminus-1.2.20-t6-full.bin
+python tools/make_launcher_bin.py .pio/build/t-lora-pager squatch-terminus-1.2.20-t10-full.bin
 ```
 
 Copy the `-full.bin` to the Launcher SD card and install it from Launcher. It uses the
@@ -108,7 +142,8 @@ the SD backup and the NVS safety copy.
 
 `meshcore-hub` on Terminus: `bot.py` (radio commands) and `pagerapi.py` (port 8098, every
 address, token required). The config is `~/meshcore-hub/pager.json` (mode 600) with
-`token`, `bot_keys` and `services`. The source is kept in the homelab notes, not in this repo.
+`token`, `bot_keys` and `services`. Voice notes: `voicebox.py`
+(receives from the bots on port 8097, Tailscale only) and `/pager/voice` in the pager API. The source is kept in the homelab notes, not in this repo.
 
 ## Keeping up with upstream
 

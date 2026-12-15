@@ -70,6 +70,7 @@ void load() {
   p.putUInt("starts", starts);
   spooky::pick(starts);
   jolly::pick(starts);
+  prairie::pick(starts);
   for (uint8_t i = 0; i < CUSTOM_MAX; i++) {
     char k[3];
     key(i, k);

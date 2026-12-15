@@ -46,6 +46,7 @@
 #include "haptic.h"
 #include "es8311_codec.h"
 #include "audio_jingle.h"
+#include "voicenotes.h"
 #include "logstore.h"
 #include "theme.h"
 #include "app.h"
@@ -754,6 +755,7 @@ static void alert(const char* title, const char* text, AlertKind kind, bool sile
   if (ui_settings.kbFlash) { keyboard.setBacklight(255); s_kbFlashUntil = millis() + 2500; }
   ext::alert();
 }
+void app::alertVoice(const char* title, const char* text) { alert(title, text, AlertKind::Dm); }
 
 static void onNodeEvent(NodeEvent e, const void* arg) {
   switch (e) {
@@ -2458,7 +2460,7 @@ void loop() {
     power::sleepDiagnosticPhase(static_cast<power::SleepReason>(i + 1), dimmer.asleep());
   };
   int8_t detents = rotary.takeDetents();          // not const: a space-held turn moves the cursor instead
-  const bool press = rotary.takePress();
+  bool press = rotary.takePress();                // not const: a push that plays a voice note is used up
   bool backspace = false, anyKey = false;
   char chars[16];
   uint8_t nchars = 0;
@@ -2512,6 +2514,19 @@ void loop() {
   // observes the screen transition. Saving must never wake from a stale gesture.
   const bool raised = motion::takeRaise() &&
     !(dimmer.asleep() && power::lightSleep() && power::cpuSaving());
+
+  // A voice note is waiting (or playing): on the lock and home screens, and with the screen
+  // off, a push of the roller plays (or stops) it. Any other screen keeps its own push.
+  if (press && (dimmer.asleep() || (nav.top() && (nav.top()->isLock() || nav.top()->isHome()))) && voicenotes::push()) {
+    press = false;
+    if (dimmer.asleep()) {
+      if (ui_settings.lockOnSleep) app::lock();
+      screenWakeAnimated();
+    } else {
+      dimmer.note();
+      if (ui_settings.keyHaptics) haptic.tick();
+    }
+  }
 
   if (dimmer.asleep()) {
     // Screen off: only the side button wakes it, or lifting the pager into view.
@@ -2578,7 +2593,7 @@ void loop() {
   // Screen went dark: next wake lands on the lock face.
   static bool wasAsleep = false;
   if (dimmer.asleep() && !wasAsleep && ui_settings.lockOnSleep) app::lock();
-  if (dimmer.asleep() && !wasAsleep) { spooky::next(); jolly::next(); }   // Halloween: another costume and place each time the screen goes dark
+  if (dimmer.asleep() && !wasAsleep) { spooky::next(); jolly::next(); prairie::next(); }   // Halloween: another costume and place each time the screen goes dark
   wasAsleep = dimmer.asleep();
 
   lap(0);
@@ -2618,6 +2633,7 @@ void loop() {
   power::tick(batteryUpdated);
   ota::tick();
   terminus::tick();
+  voicenotes::tick();
   report::tick();
   ext::tick();
   motion::tick(dimmer.asleep());

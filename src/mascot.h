@@ -66,6 +66,18 @@ inline const char* placeName(uint8_t p) {
 }
 }  // namespace jolly
 
+// Panhandle: where in western Nebraska he's walking, a new place each time the screen comes on.
+namespace prairie {
+enum : uint8_t { CHIMNEY = 0, BLUFF, OILFIELD, SANDHILLS, PLACES };
+inline uint8_t& place() { static uint8_t v = CHIMNEY; return v; }
+inline void pick(uint32_t n) { place() = n % PLACES; }
+inline void next() { place() = (place() + 1) % PLACES; }
+inline const char* placeName(uint8_t p) {
+    static const char* const N[PLACES] = {"chimney rock", "scotts bluff", "oil field", "sandhills"};
+    return N[p % PLACES];
+}
+}  // namespace prairie
+
 namespace mascot {
 
 inline uint16_t rgb(uint32_t hex) { return lgfx::color565(hex >> 16, (hex >> 8) & 0xFF, hex & 0xFF); }
@@ -649,6 +661,22 @@ inline void drawSasquatch(lgfx::LovyanGFX& d, const Theme& t, int x, int groundY
         d.drawWideLine((int)(hx - Sf(1)), (int)(hy - Sf(10)), (int)(hx + Sf(6)), (int)(hy - Sf(10)), Sf(1.8f), xRed);
         d.fillCircle((int)(hx - Sf(3)), (int)(hy + Sf(0.5f)), S(4.2f), xFur);
         d.fillCircle((int)(hx - Sf(3.5f)), (int)(hy + Sf(1)), max(1, S(2.6f)), xFurShade);
+    }
+
+    if (t.scene == SCENE_PANHANDLE) {
+        // A red bandana at his neck and a tan cowboy hat, brim curled up at the sides.
+        const uint16_t band = rgb(0xb8302a), bandDark = rgb(0x7e1e1a), hat = rgb(0xc79a5b), hatDark = rgb(0x8a6436), hatBand = rgb(0x4a3020);
+        d.fillTriangle((int)(hx - Sf(3)), (int)(hy + Sf(9)), (int)(hx + Sf(12)), (int)(hy + Sf(10)), (int)(hx + Sf(6)), (int)(hy + Sf(18)), band);
+        d.drawWideLine((int)(hx - Sf(5)), (int)(hy + Sf(9)), (int)(hx + Sf(12)), (int)(hy + Sf(10)), Sf(2.2f), bandDark);
+        d.drawPixel((int)(hx + Sf(4)), (int)(hy + Sf(13)), xFur); d.drawPixel((int)(hx + Sf(7)), (int)(hy + Sf(12)), xFur);
+        const float by = hy - Sf(7);
+        d.fillEllipse((int)(hx + Sf(1)), (int)by, S(16), max(2, S(3)), hat);                      // the brim
+        d.fillCircle((int)(hx - Sf(14)), (int)(by - Sf(2)), max(2, S(3)), hat);                  // curled up each side
+        d.fillCircle((int)(hx + Sf(16)), (int)(by - Sf(2)), max(2, S(3)), hat);
+        d.drawFastHLine((int)(hx - Sf(13)), (int)(by + Sf(2)), S(28), hatDark);
+        d.fillRoundRect((int)(hx - Sf(8)), (int)(by - Sf(11)), S(18), S(11), max(1, S(3)), hat);  // the crown
+        d.fillTriangle((int)(hx - Sf(2)), (int)(by - Sf(11)), (int)(hx + Sf(4)), (int)(by - Sf(11)), (int)(hx + Sf(1)), (int)(by - Sf(8)), hatDark);   // its crease
+        d.fillRect((int)(hx - Sf(8)), (int)(by - Sf(3)), S(18), max(2, S(2.4f)), hatBand);
     }
 
     // Near arm last: it swings across the body.

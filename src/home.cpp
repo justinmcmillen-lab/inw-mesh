@@ -1,3 +1,4 @@
+#include "voicenotes.h"
 #include "app.h"
 #include "carousel.h"
 #include "mascot.h"
@@ -60,6 +61,8 @@ static const CarouselItem ITEMS[] = {
 
 static const char* footerText() {
   static char b[64];
+  const String voice = voicenotes::pushHint();
+  if (voice.length()) { strlcpy(b, voice.c_str(), sizeof(b)); return b; }
   if (!g_node) return app::radioFault();
   snprintf(b, sizeof(b), "%s  //  %s%s", g_node->name(),
            bleConnected() ? "phone linked" : (bleEnabled() ? "ble on" : "ble off"),
@@ -161,8 +164,9 @@ public:
       }
       _quipAt = millis();
     }
-    d.setTextColor(t.greenDim, t.bg);
-    d.drawString(_quip, 8, 206);
+    const String voice = voicenotes::pushHint();     // a push plays it rather than unlocking: say so
+    d.setTextColor(voice.length() ? t.amber : t.greenDim, t.bg);
+    d.drawString(voice.length() ? voice.c_str() : _quip, 8, 206);
   }
   void tick() override {
     // Animate only while someone is looking at it: not dimmed, not off.

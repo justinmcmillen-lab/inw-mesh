@@ -10,6 +10,7 @@
 #include "bugreport.h"
 #include "netwifi.h"
 #include "terminus.h"
+#include "voicenotes.h"
 #include <SPIFFS.h>
 #include <SD.h>
 
@@ -245,6 +246,7 @@ void app::openTools() {
   auto* m = new MenuView("Tools");
   m->header("mesh");
   m->action("terminus (home server)", [] { terminus::open(); });
+  m->action(voicenotes::menuLabel(), [] { voicenotes::open(); });
   m->action("advert: nearby (zero hop)", [] { nav.toast(g_node && g_node->advertZeroHop() ? "advert sent nearby" : "failed"); });
   m->action("advert: whole mesh (flood)", [] { nav.toast(g_node && g_node->advertFlood() ? "flood advert sent" : "failed"); });
   m->action("discover repeaters nearby", [] { nav.push(new DiscoverView()); });

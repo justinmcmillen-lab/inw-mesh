@@ -1,4 +1,6 @@
 #include "netwifi.h"
+#include "wifi_store.h"
+#include <SPIFFS.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include "tls_client.h"   // WiFiClientSecure without its stray close(0)
@@ -11,11 +13,13 @@
 #include "app.h"           // dimmer.asleep(): back off harder while nobody's looking
 
 extern LogStore logs;
+bool inwQueueReplace(const char* path, const uint8_t* data, size_t len);   // tools/patch_meshcore.py
 namespace app { void setTime(uint32_t epoch); }
 
 namespace wifi {
 
-struct Saved { char ssid[33]; char pass[65]; };
+using Saved = wifistore::Net;
+static_assert(SAVED_MAX == wifistore::MAX, "wifi_store.h keeps as many networks as the screen does");
 static Saved s_saved[SAVED_MAX];
 static Saved s_test;                         // a one-off join from USB (dev builds), never stored
 static uint8_t s_count = 0;
@@ -121,20 +125,46 @@ static void tryStartScan() {
   if (!connected()) { s_joinSlot = -1; WiFi.disconnect(); }
 }
 
+static const char* STORE_FILE = "/wifi.bin";
+
+// The file first (see wifi_store.h), then the one a save left unfinished, then NVS.
+static int loadFile(const char* path) {
+  if (!SPIFFS.exists(path)) return -1;
+  File f = SPIFFS.open(path, FILE_READ);
+  uint8_t buf[wifistore::FILE_MAX];
+  const size_t n = f ? f.size() : 0;
+  const bool whole = n && n <= sizeof(buf) && f.read(buf, n) == n;
+  if (f) f.close();
+  return whole ? wifistore::unpack(buf, n, s_saved) : -1;
+}
+
+static void saveFile() {
+  uint8_t buf[wifistore::FILE_MAX];
+  const size_t n = wifistore::pack(s_saved, s_count, buf);
+  if (!inwQueueReplace(STORE_FILE, buf, n)) logs.add(LOG_WARN, "wifi networks not saved");
+}
+
 static void load() {
+  int n = loadFile(STORE_FILE);
+  if (n < 0) n = loadFile("/wifi.bin.tmp");
+  if (n >= 0) { s_count = (uint8_t)n; Serial.printf("[wifi] %d saved networks, from the data store\n", n); return; }
   Preferences p;
-  if (!p.begin("inw-wifi", true)) return;
-  s_count = min<uint8_t>(p.getUChar("n", 0), SAVED_MAX);
-  if (p.getBytesLength("nets") == sizeof(s_saved)) p.getBytes("nets", s_saved, sizeof(s_saved));
-  else s_count = 0;
-  p.end();
+  if (p.begin("inw-wifi", true)) {
+    s_count = min<uint8_t>(p.getUChar("n", 0), SAVED_MAX);
+    if (p.getBytesLength("nets") == sizeof(s_saved)) p.getBytes("nets", s_saved, sizeof(s_saved));
+    else s_count = 0;
+    p.end();
+  }
+  Serial.printf("[wifi] %u saved networks, from nvs\n", s_count);
+  if (s_count) saveFile();
 }
 
 static void store() {
-  Preferences p;
+  saveFile();
+  Preferences p;                           // and NVS, as upstream does: it outlives an install from Launcher
   if (!p.begin("inw-wifi", false)) return;
-  p.putUChar("n", s_count);
-  p.putBytes("nets", s_saved, sizeof(s_saved));
+  // Full: an older list must not stay behind, with networks since changed or forgotten.
+  if (p.putBytes("nets", s_saved, sizeof(s_saved)) != sizeof(s_saved) || p.putUChar("n", s_count) != 1) p.clear();
   p.end();
 }
 
