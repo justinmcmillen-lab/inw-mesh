@@ -1,4 +1,4 @@
-// ES8311, playback only. The ESP32 is I2S master with MCLK at 256 x fs.
+// ES8311, playback, and recording from the pager's microphone (startRecord). The ESP32 is I2S master with MCLK at 256 x fs.
 // Register sequence follows Espressif's es8311 driver as used on this board by
 // Wadamesh (GPL-3.0); begin() does the power/reference setup once, and
 // start()/stop() bracket each sound.
@@ -39,24 +39,34 @@ public:
   bool ok() const { return _ok; }
 
   // Install I2S and power the DAC path. Pair with stop().
-  bool start() {
+  bool start() { return open(false); }
+  // The same the other way: the microphone's samples, for read(). The speaker stays muted.
+  bool startRecord() {
+    if (!open(true)) return false;
+    setMute(true);
+    wr(0x44, 0x08);                                 // the microphone on both channels (0x58 puts the speaker's signal on one)
+    return true;
+  }
+
+private:
+  bool open(bool rec) {
     if (!_ok) return false;
     i2s_config_t cfg = {};
-    cfg.mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX);
+    cfg.mode = (i2s_mode_t)(I2S_MODE_MASTER | (rec ? I2S_MODE_RX : I2S_MODE_TX));
     cfg.sample_rate = SAMPLE_RATE;
     cfg.bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT;
     cfg.channel_format = I2S_CHANNEL_FMT_ONLY_LEFT;
     cfg.communication_format = I2S_COMM_FORMAT_STAND_I2S;
     cfg.dma_buf_count = QUEUE_BUFS;
     cfg.dma_buf_len = QUEUE_LEN;
-    cfg.tx_desc_auto_clear = true;
+    cfg.tx_desc_auto_clear = !rec;
     if (i2s_driver_install(PORT, &cfg, 0, nullptr) != ESP_OK) return false;
     i2s_pin_config_t pins = {};
     pins.mck_io_num = PIN_I2S_MCLK;
     pins.bck_io_num = PIN_I2S_BCK;
     pins.ws_io_num = PIN_I2S_WS;
-    pins.data_out_num = PIN_I2S_DOUT;
-    pins.data_in_num = I2S_PIN_NO_CHANGE;
+    pins.data_out_num = rec ? I2S_PIN_NO_CHANGE : PIN_I2S_DOUT;
+    pins.data_in_num = rec ? PIN_I2S_DIN : I2S_PIN_NO_CHANGE;
     if (i2s_set_pin(PORT, &pins) != ESP_OK) { i2s_driver_uninstall(PORT); return false; }
     wr(0x00, 0x80); wr(0x01, 0x3F);
     wr(0x09, 0x0C); wr(0x0A, 0x0C);                 // I2S, 16-bit
@@ -67,12 +77,14 @@ public:
     wr(0x0D, 0x01); wr(0x15, 0x40); wr(0x37, 0x08); wr(0x45, 0x00);
     return true;
   }
+public:
 
   void stop() {
     setMute(true);
     wr(0x32, 0x00); wr(0x17, 0x00); wr(0x0E, 0xFF); wr(0x12, 0x02); wr(0x14, 0x00);
     wr(0x0D, 0xFA); wr(0x15, 0x00); wr(0x02, 0x10); wr(0x00, 0x00); wr(0x00, 0x1F);
     wr(0x01, 0x30); wr(0x01, 0x00); wr(0x45, 0x00); wr(0x0D, 0xFC); wr(0x02, 0x00);
+    wr(0x44, 0x58);                                 // as begin() left it
     i2s_zero_dma_buffer(PORT);
     i2s_driver_uninstall(PORT);
   }
@@ -90,6 +102,13 @@ public:
   }
 
   uint8_t reg(uint8_t r) { return rd(r); }   // diagnostics
+
+  // How many samples came; 0 when none did in time.
+  size_t read(int16_t* mono, size_t n) {
+    size_t br = 0;
+    i2s_read(PORT, mono, n * sizeof(int16_t), &br, pdMS_TO_TICKS(200));
+    return br / sizeof(int16_t);
+  }
 
   void write(const int16_t* mono, size_t n) {
     size_t bw = 0;

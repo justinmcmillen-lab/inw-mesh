@@ -1,5 +1,8 @@
 // Chat list and conversation thread.
 
+#include "wifitexts.h"
+#include "voicerec.h"
+#include "netwifi.h"
 #include "app.h"
 #include "node.h"
 #include "history.h"
@@ -52,6 +55,11 @@ static void convName(const ConvKey& k, char* out, size_t cap, uint8_t* kind = nu
   if (k.type == CONV_CHANNEL) {
     if (kind) *kind = 10;
     if (!channelName(k, out, cap)) strlcpy(out, "(removed channel)", cap);
+    return;
+  }
+  if (k.type == CONV_DEVICE) {
+    if (kind) *kind = 1;
+    strlcpy(out, wifitexts::name(k).c_str(), cap);
     return;
   }
   ContactInfo* c = g_node ? g_node->contactByPrefix(k.id, 6) : nullptr;
@@ -184,8 +192,12 @@ public:
 
   void press() override {
     if (_sel >= 0 && _sel < _n) { openMessageActions(this, _ids[_sel]); return; }
+    if (canTalk() && !_compose.length()) { voicerec::record(_key); return; }
     openEmojiPicker(this);
   }
+
+  // A device's own chat takes voice notes too (everyone's doesn't).
+  bool canTalk() const { return _key.type == CONV_DEVICE && !(_key == wifitexts::key("all")); }
 
   int maxLen() const {
     // MeshCore text payload is 160 bytes; channel posts also carry "<name>: ".
@@ -202,6 +214,8 @@ public:
       if (idx < 0) { nav.toast("channel no longer exists"); return; }
       const uint32_t id = history.add(_key, HF_OUT, ST_SENDING, g_node->name(), text, app::now());
       g_node->sendChannel(idx, text, id);
+    } else if (_key.type == CONV_DEVICE) {
+      wifitexts::send(history.add(_key, HF_OUT, ST_SENDING, g_node->name(), text, app::now()));
     } else {
       ContactInfo* c = contact();
       if (!c) { nav.toast("contact no longer exists"); return; }
@@ -231,6 +245,8 @@ public:
     if (_key.type == CONV_CHANNEL) {
       const int idx = g_node->findChannelBySecret(_key.id);
       if (idx >= 0) g_node->sendChannel(idx, text, id);
+    } else if (_key.type == CONV_DEVICE) {
+      wifitexts::send(id);
     } else if (ContactInfo* c = contact()) {
       uint8_t pub[32];
       memcpy(pub, c->id.pub_key, 32);
@@ -252,6 +268,8 @@ public:
       const char* region = regions::effective(_key.id);
       if (*region) snprintf(sub, sizeof(sub), L::W < 400 ? "Region: %s" : "Region: %s  %u msgs", region, _n);
       else snprintf(sub, sizeof(sub), "%u messages", _n);
+    } else if (_key.type == CONV_DEVICE) {
+      strlcpy(sub, wifi::connected() ? "over wi-fi" : "over wi-fi: not connected", sizeof(sub));
     } else if (ContactInfo* c = contact()) {
       if (c->type == ADV_TYPE_ROOM) {
         const uint8_t ls = g_node->loginState(c->id.pub_key);
@@ -325,7 +343,7 @@ private:
   int drawBubble(Canvas& g, const HistMsg& m, int bottomY, bool selected, bool measureOnly = false) {
     const Theme& t = nav.theme();
     const bool out = m.flags & HF_OUT;
-    const bool showName = !out && (_key.type == CONV_CHANNEL || (m.flags & HF_ROOM));
+    const bool showName = !out && (_key.type == CONV_CHANNEL || (m.flags & HF_ROOM) || _key == wifitexts::key("all"));
     char text[200];
     sanitize(m.text, text, sizeof(text));
     uint16_t st[12]; uint8_t ln[12];
@@ -490,6 +508,7 @@ private:
       const char* st = m.status == ST_SENDING ? "  sending" : m.status == ST_SENT ? "  sent"
                      : m.status == ST_DELIVERED ? "  delivered" : m.status == ST_FAILED ? "  FAILED" : "";
       if (_key.type == CONV_CHANNEL && m.status == ST_SENT) st = m.repeats ? "  heard" : "  sent";
+      if (_key.type == CONV_DEVICE && m.status == ST_DELIVERED) st = voicerec::isNote(m) ? "  played" : "  read";
       w += snprintf(out + w, cap - w, "%s", st);
       if (m.repeats) w += snprintf(out + w, cap - w, " x%u", m.repeats);
       if (m.attempts > 1 && w < cap) w += snprintf(out + w, cap - w, " try%u", m.attempts);
@@ -527,7 +546,7 @@ private:
       snprintf(ph, sizeof(ph), "message %s", nm);
       drawUtf8(g, ph, x + 12, ty, w - 180);
       g.setFont(&fonts::Font2);
-      const char* hint = _sel >= 0 ? "press: actions" : "press: emoji + replies";
+      const char* hint = _sel >= 0 ? "press: actions" : canTalk() ? "press: voice note" : "press: emoji + replies";
       g.drawString(hint, x + w - 12 - g.textWidth(hint), smallY);
       if (_sel < 0 && _caret) g.fillRect(x + 10, ty + 1, 2, caretH, t.green);
       return;
@@ -773,7 +792,12 @@ static void openMessageActions(ThreadView* tv, uint32_t id) {
   }
   m->header("details");
   m->info("time", [id]() -> String { HistMsg* x = history.find(id); return String(x && x->ts ? clockText(x->ts, true) : "unknown"); });
-  if (!out) {
+  if (ck.type == CONV_DEVICE) {
+    m->info("sent over", []() -> String { return String("wi-fi, through terminus"); });
+    if (out) m->info("status", [id]() -> String { HistMsg* x = history.find(id); if (!x) return String("");
+      static const char* S[] = {"received", "waiting for wi-fi", "on terminus", "read", "failed"};
+      return String(x->status == ST_DELIVERED && voicerec::isNote(*x) ? "played" : S[x->status % 5]); });
+  } else if (!out) {
     m->info("route", [id]() -> String { HistMsg* x = history.find(id); if (!x) return String("");
       return x->hops == 0xFF || !x->hops ? String("direct") : String(x->hops) + (x->hops == 1 ? " hop" : " hops"); });
     // One row per repeater that carried it, named from contacts where we know them:
@@ -974,7 +998,7 @@ private:
     ConvKey keys[64];
     const uint16_t n = history.conversations(keys, 64);
     for (uint16_t i = 0; i < n; i++) {
-      if (keys[i].type != CONV_CONTACT) continue;
+      if (keys[i].type != CONV_CONTACT && keys[i].type != CONV_DEVICE) continue;
       char nm[32]; uint8_t kind;
       convName(keys[i], nm, sizeof(nm), &kind);
       add(keys[i], -1, nm, kind);
@@ -1030,6 +1054,8 @@ void joinChannelFlow();
 void ChatListView::newChatMenu() {
   auto* m = new MenuView("New");
   m->action("message a contact", [] { nav.pop(); app::openContacts(); });
+  m->action("text a device over wi-fi", [] { nav.pop(); wifitexts::pick(); });
+  m->action("send a voice note", [] { nav.pop(); wifitexts::pickVoice(); });
   m->action("join a #hashtag channel", [] { nav.pop(); joinChannelFlow(); });
   m->action("add private channel (key)", [] {
     nav.pop();
@@ -1070,6 +1096,8 @@ void joinChannelFlow() {
 }
 
 void app::openChats() { nav.push(new ChatListView()); }
+
+void app::openThread(const ConvKey& k) { nav.push(new ThreadView(k)); }
 
 void app::openThreadForContact(const uint8_t* pub) {
   nav.push(new ThreadView(ConvKey::contact(pub)));

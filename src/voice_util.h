@@ -65,4 +65,12 @@ inline uint32_t samples(const uint8_t* b, uint32_t len) {
   return (data < room ? data : room) / 2;
 }
 
+// The header Terminus expects, in front of n samples.
+inline void header(uint8_t* b, uint32_t n) {
+  auto put = [b](int at, uint32_t v, int bytes) { for (int i = 0; i < bytes; i++) b[at + i] = (uint8_t)(v >> (8 * i)); };
+  memcpy(b, "RIFF", 4); put(4, 36 + n * 2, 4); memcpy(b + 8, "WAVEfmt ", 8); put(16, 16, 4);
+  put(20, 1, 2); put(22, 1, 2); put(24, RATE, 4); put(28, RATE * 2, 4); put(32, 2, 2); put(34, 16, 2);
+  memcpy(b + 36, "data", 4); put(40, n * 2, 4);
+}
+
 }  // namespace voice

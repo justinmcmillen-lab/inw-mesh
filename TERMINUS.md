@@ -83,9 +83,35 @@ oldest first; a push while it plays stops it. On the lock screen it's a button (
 other screens the roller keeps its own job, and with sounds off it never plays. In the list,
 press a note to play it, press again to stop. Played notes move to `/voice/played`; the last
 20 are kept. Nothing is fetched twice, and Terminus keeps a note until it's safely on the card.
+From t13 the pager also tells Terminus when a note was played (`POST /pager/voice/<id>/played`),
+so its sender sees two ticks. Off Wi-Fi it waits in `/voice/to-tell.txt` until the next check.
 
 Code: `src/voicenotes.*`, `src/voice_util.h`, `JinglePlayer::playPcm` in `src/audio_jingle.h`.
 Tests that run on a computer: `sh tools/test_voicenotes.sh` and `tools/test_voice_util.cpp`.
+
+### Texts over Wi-Fi (t13)
+
+The pager is one of the devices that text each other through Terminus (`textbox.py` in
+meshcore-hub). Messages > *new message* > **text a device over wi-fi** starts a chat with the
+iMac, the Cardputer, the phone or everyone; after that it's a chat like the others, with the same
+alerts and the lock screen's Read. *sent* means Terminus has it, *read* that the other end opened
+it. With no Wi-Fi it says *sending* and goes when Wi-Fi is back (after a restart: *send again*;
+Terminus keeps it once). It looks every 8 s in such a chat, 20 s with the screen on, else every
+minute. Up to 150 characters each way out; longer ones coming in are split.
+
+Code: `src/wifitexts.*` (test: `sh tools/test_wifitexts.sh`). API: `GET /pager/texts?after=<id>`,
+`POST /pager/texts`, `POST /pager/texts/read`.
+
+### Voice notes from the pager (t14)
+
+In a device's chat, push the roller with nothing typed: it records at once. Push again to send,
+backspace to throw it away; 30 seconds at most. Also under Messages > *new message* and Tools >
+*voice notes*. It's kept in `/voice/out` on the SD card until Terminus has it, and says *played*
+once the other end has listened. The bar shows how loud the microphone hears you. The ES8311 does
+one thing at a time, so chimes are silent while it records.
+
+Code: `src/voicerec.*`, `Es8311::startRecord()`, `JinglePlayer::record()` (test: `sh
+tools/test_wifitexts.sh`). API: `POST /pager/voice?to=<device>`.
 
 ### The lock screen (t12)
 

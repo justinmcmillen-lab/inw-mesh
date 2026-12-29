@@ -3,6 +3,7 @@
 #pragma once
 #include <Arduino.h>
 #include "ui.h"
+#include "history.h"
 #include "settings.h"
 #include "themestore.h"   // themes.h, and the owner's own
 
@@ -59,6 +60,8 @@ namespace app {
   const ThemeSpec& themeSpec();
   void     testNotify();
   void     alertVoice(const char* title, const char* text);   // a voice note came: as for a DM (quiet hours and face down count)
+  void     alertText(const char* title, const char* text, bool silent);   // a text over Wi-Fi came: as for a DM
+  bool     chatOpen(const ConvKey& k);   // it's being looked at: screen on, and not under the lock screen
   void     lock();                // show the lock face
   void     reboot();
   void     rebootDiscard();          // restart WITHOUT saving contacts (after deleting them on purpose)
@@ -77,6 +80,7 @@ namespace app {
   void openMap(double lat = 0, double lon = 0, const char* focusName = nullptr);
   void openTools();
   void openSettings();
+  void openThread(const ConvKey& k);
   void openThreadForContact(const uint8_t* pub);
   void openThreadForChannel(int idx);
   void openContactDetail(const uint8_t* pub);

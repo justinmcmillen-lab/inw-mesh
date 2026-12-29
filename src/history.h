@@ -9,7 +9,7 @@
 #include <Arduino.h>
 #include <SPIFFS.h>
 
-enum : uint8_t { CONV_CONTACT = 1, CONV_CHANNEL = 2 };
+enum : uint8_t { CONV_CONTACT = 1, CONV_CHANNEL = 2, CONV_DEVICE = 3 };   // DEVICE: over Wi-Fi (wifitexts.h)
 enum : uint8_t { ST_RECV = 0, ST_SENDING, ST_SENT, ST_DELIVERED, ST_FAILED };
 enum : uint8_t { HF_OUT = 1, HF_MENTION = 2, HF_ROOM = 4 };
 

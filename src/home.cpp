@@ -1,5 +1,6 @@
 #include "voicenotes.h"
 #include "lock_inbox.h"
+#include "wifitexts.h"
 #include "app.h"
 #include "carousel.h"
 #include "mascot.h"
@@ -297,6 +298,8 @@ private:
       ChannelDetails ch;
       const int i = g_node->findChannelBySecret(m.conv.id);
       if (i >= 0 && g_node->getChannel(i, ch)) strlcpy(out, ch.name, cap);
+    } else if (m.conv == wifitexts::key("all")) {
+      strlcpy(out, "Everyone", cap);
     } else if (m.flags & HF_ROOM) {
       ContactInfo* c = g_node->contactByPrefix(m.conv.id, 6);
       if (c) strlcpy(out, c->name, cap);
@@ -401,10 +404,12 @@ private:
     const ConvKey k = m ? m->conv : ConvKey();
     ContactInfo* c = k.type == CONV_CONTACT && g_node ? g_node->contactByPrefix(k.id, 6) : nullptr;
     const int ch = k.type == CONV_CHANNEL && g_node ? g_node->findChannelBySecret(k.id) : -1;
-    if (!c && ch < 0) { nav.toast("can't reply to that one"); return; }
+    const bool device = k.type == CONV_DEVICE;
+    if (!c && ch < 0 && !device) { nav.toast("can't reply to that one"); return; }
     closePages(_pages.seenIfClosed());
     nav.pop();                               // this view lives until the next Nav::tick
-    if (c) app::openThreadForContact(c->id.pub_key);
+    if (device) app::openThread(k);
+    else if (c) app::openThreadForContact(c->id.pub_key);
     else app::openThreadForChannel(ch);
   }
 

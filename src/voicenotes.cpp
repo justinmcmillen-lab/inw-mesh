@@ -8,6 +8,7 @@
 #include "voicenotes.h"
 #include "voice_util.h"
 #include "terminus.h"
+#include "wifitexts.h"
 #include "app.h"
 #include "audio_jingle.h"
 #include "dataio.h"
@@ -64,6 +65,35 @@ static void scanDir(const char* dir, bool played) {
   }
 }
 
+// Notes played here that Terminus hasn't been told of yet, so their senders can see it. Kept
+// on the card too, an id a line, since Wi-Fi may be a restart away.
+static const char* TELL = "/voice/to-tell.txt";
+static constexpr size_t TELL_MAX = 40;
+static std::vector<String> s_tell;
+static bool s_checkSoon = false;                    // look at Terminus again in ten seconds, not at the next check
+
+static void saveTell() {
+  String all;
+  for (const String& id : s_tell) all = all + id + "\n";
+  File f = SD.open(TELL, "w");
+  if (!f) return;
+  f.write((const uint8_t*)all.c_str(), all.length());
+  f.close();
+}
+
+static void loadTell() {
+  s_tell.clear();
+  if (!SD.exists(TELL)) return;
+  File f = SD.open(TELL, "r");
+  if (!f) return;
+  static char buf[TELL_MAX * 48];
+  const size_t n = f.read((uint8_t*)buf, sizeof(buf) - 1);
+  f.close();
+  buf[n] = 0;
+  for (char* id = strtok(buf, "\r\n"); id; id = strtok(nullptr, "\r\n"))
+    if (voice::validId(id) && s_tell.size() < TELL_MAX) s_tell.push_back(String(id));
+}
+
 // The card's notes, read once. False while there's no card.
 static bool ready() {
   if (!sdMount()) return false;
@@ -74,6 +104,7 @@ static bool ready() {
     scanDir(DIR_NEW, false);
     scanDir(DIR_OLD, true);
     sortNotes();
+    loadTell();
     s_scanned = true;
     s_gen++;
   }
@@ -113,6 +144,10 @@ static void markPlayed(const String& id) {
   if (!n || n->played || !sdMount()) return;
   if (!SD.rename(pathOf(id, false), pathOf(id, true))) return;
   n->played = true;
+  if (s_tell.size() >= TELL_MAX) s_tell.erase(s_tell.begin());
+  s_tell.push_back(id);
+  saveTell();
+  s_checkSoon = true;
   size_t seen = 0;                                  // newest first: drop everything past the 20th played
   for (size_t i = 0; i < s_notes.size();) {
     if (s_notes[i].played && ++seen > KEEP_PLAYED && SD.remove(pathOf(s_notes[i].id, true))) s_notes.erase(s_notes.begin() + i);
@@ -212,13 +247,13 @@ String pushHint() {
 }
 
 // ---- fetching -------------------------------------------------------------------------------
-static enum : uint8_t { F_IDLE, F_LIST, F_GET, F_SAVE, F_DONE } s_f = F_IDLE;
+static enum : uint8_t { F_IDLE, F_LIST, F_GET, F_SAVE, F_DONE, F_TELL } s_f = F_IDLE;
 static String s_getId;
 static File s_out;
 static char* s_save = nullptr;
 static uint32_t s_saveLen = 0, s_saveAt = 0, s_getLen = 0;
 static uint32_t s_checkedAt = 0, s_restFrom = 0;
-static bool s_wasOn = false, s_checkSoon = false;
+static bool s_wasOn = false;
 static int s_fresh = 0;                             // arrived in this check, announced together at its end
 
 static void fetchEnd(const String& status) {
@@ -245,14 +280,20 @@ static bool ask(Ask what, const char* id) {
   return false;
 }
 
+// What to ask next: say what was played, then see what's waiting.
+static void askNext() {
+  if (!s_tell.empty()) { s_f = F_TELL; ask(PLAYED, s_tell.front().c_str()); return; }
+  s_f = F_LIST;
+  ask(LIST, "");
+}
+
 static void check() {
   if (s_f != F_IDLE) return;
   s_checkedAt = millis() | 1;
   s_checkSoon = false;
   if (!wifi::connected()) { s_status = "wi-fi is off or not connected"; s_gen++; return; }
   if (!ready()) { s_status = "needs an sd card"; s_gen++; return; }
-  s_f = F_LIST;
-  ask(LIST, "");
+  askNext();
 }
 
 static void saveStart(char* body, size_t len) {
@@ -297,8 +338,15 @@ static void saveTick() {
 }
 
 void answer(Ask what, int code, char* body, size_t len, const char* problem) {
-  const bool mine = (what == LIST && s_f == F_LIST) || (what == GET && s_f == F_GET) || (what == DONE && s_f == F_DONE);
+  const bool mine = (what == LIST && s_f == F_LIST) || (what == GET && s_f == F_GET) || (what == DONE && s_f == F_DONE) || (what == PLAYED && s_f == F_TELL);
   if (!mine) { if (body) free(body); return; }
+  if (what == PLAYED && (code == 200 || code == 404)) {   // told. 404: a note Terminus doesn't know any more
+    if (body) free(body);
+    if (!s_tell.empty()) s_tell.erase(s_tell.begin());
+    if (sdMounted()) saveTell();
+    askNext();
+    return;
+  }
   if (code != 200) {
     if (body) free(body);
     fetchEnd(code == 404 && what == LIST ? String("terminus has no voice notes set up") : String(problem));
@@ -401,6 +449,7 @@ private:
       header("played");
       for (const Note& n : s_notes) if (n.played) row(n);
     }
+    action("record a voice note", [] { wifitexts::pickVoice(); });
     header("options");
     info("terminus", [] { return s_status; });
     action("check now", [] { s_restFrom = 0; check(); });

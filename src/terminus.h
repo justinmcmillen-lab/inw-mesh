@@ -29,6 +29,9 @@ namespace terminus {
   // For voicenotes.cpp, which shares this link, its token and its settings file.
   bool linked();                                   // there is a token
   bool askVoice(uint8_t what, const char* id);     // a voicenotes::Ask; the answer goes to voicenotes::answer()
+  // For wifitexts.cpp. what: a wifitexts::Ask; the answer goes to wifitexts::answer().
+  bool askText(uint8_t what, const char* to, const char* text, const char* extra);
+  bool sendVoice(const char* to, uint8_t* wav, size_t len);   // answered as wifitexts::VOICE. True: wav (PSRAM) is freed for you
   int  voiceMins();                                // look for voice notes this often; 0 = only when asked
   void setVoiceMins(int mins);
 }

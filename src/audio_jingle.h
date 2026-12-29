@@ -51,8 +51,20 @@ public:
     if (xTaskCreatePinnedToCore(pcmTask, "voice", 4096, this, 5, nullptr, 1) != pdPASS) { _busy = false; return false; }
     return true;
   }
+  // The microphone, into `samples` until that's full or stopPcm(). Here because the codec does
+  // one thing at a time: chimes are ignored meanwhile, and so don't end up on the recording.
+  bool record(int16_t* samples, size_t n) {
+    if (!samples || !n || !_codec || !_codec->ok() || _busy) return false;
+    _busy = true;
+    _fail = 0;
+    _rec = samples; _pcmLen = n; _pcmPos = 0; _pcmStop = false; _level = 0;
+    if (xTaskCreatePinnedToCore(recTask, "record", 4096, this, 5, nullptr, 1) != pdPASS) { _busy = false; return false; }
+    return true;
+  }
+  int level() const { return _level; }        // the loudest sample of the last moment
+
   void stopPcm() { _pcmStop = true; }
-  size_t pcmPos() const { return _pcmPos; }   // samples given to the speaker so far
+  size_t pcmPos() const { return _pcmPos; }   // samples given to the speaker, or recorded, so far
 
   // Why the last sound didn't play (1: no task, 2: I2S wouldn't start), once,
   // for the log: a sound that fails is otherwise just silence.
@@ -99,6 +111,29 @@ private:
       p->_codec->stop();
     } else p->_fail = 2;
     if (p->_amp) p->_amp(false);
+    p->_busy = false;
+    vTaskDelete(nullptr);
+  }
+
+  static void recTask(void* arg) {
+    JinglePlayer* p = (JinglePlayer*)arg;
+    if (p->_codec->startRecord()) {
+      int16_t buf[256];
+      const uint32_t t0 = millis();
+      while (millis() - t0 < 200) p->_codec->read(buf, 256);      // powering up thumps
+      uint8_t none = 0;
+      while (p->_pcmPos < p->_pcmLen && !p->_pcmStop && none < 5) {
+        const size_t got = p->_codec->read(buf, min((size_t)256, p->_pcmLen - p->_pcmPos));
+        if (!got) { none++; continue; }
+        none = 0;
+        int top = 0;
+        for (size_t i = 0; i < got; i++) top = max(top, abs((int)buf[i]));
+        memcpy(p->_rec + p->_pcmPos, buf, got * sizeof(int16_t));
+        p->_level = max(top, p->_level * 9 / 10);
+        p->_pcmPos = p->_pcmPos + got;
+      }
+      p->_codec->stop();
+    } else p->_fail = 2;
     p->_busy = false;
     vTaskDelete(nullptr);
   }
@@ -164,6 +199,8 @@ private:
   volatile bool _busy = false;
   uint8_t _vol = 60;
   const int16_t* _pcm = nullptr;
+  int16_t* _rec = nullptr;
+  volatile int _level = 0;
   size_t _pcmLen = 0;
   volatile size_t _pcmPos = 0;
   uint8_t _pcmVol = 60;

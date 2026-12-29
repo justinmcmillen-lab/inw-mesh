@@ -9,7 +9,7 @@
 #include <Arduino.h>
 
 namespace voicenotes {
-  enum Ask : uint8_t { LIST, GET, DONE };
+  enum Ask : uint8_t { LIST, GET, DONE, PLAYED };
   void tick();                     // from loop
   void open();                     // the screen (Tools)
   void usb(const char* args);      // "terminus voice", "terminus voice play"

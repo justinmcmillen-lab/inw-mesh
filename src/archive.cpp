@@ -13,7 +13,7 @@ static int s_n = 0;
 static const char* DIR = "/inw/msgs";
 
 static void pathFor(const ConvKey& k, char* out, size_t cap) {
-  snprintf(out, cap, "%s/%c%02x%02x%02x%02x%02x%02x.txt", DIR, k.type == CONV_CHANNEL ? 'g' : 'c',
+  snprintf(out, cap, "%s/%c%02x%02x%02x%02x%02x%02x.txt", DIR, k.type == CONV_CHANNEL ? 'g' : k.type == CONV_DEVICE ? 'd' : 'c',
            k.id[0], k.id[1], k.id[2], k.id[3], k.id[4], k.id[5]);
 }
 

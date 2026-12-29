@@ -105,8 +105,13 @@ struct Nav_ { std::vector<View*> st; void push(View* v) { st.push_back(v); } voi
 extern Nav_ nav;
 #endif
 
+#ifndef STUB_CONV
+#define STUB_CONV
+struct ConvKey {};
+#endif
 #ifdef TEST_MAIN
 #undef TEST_MAIN
+namespace wifitexts { void pickVoice() {} }
 #include "voicenotes.h"
 #include "voice_util.h"
 #include "terminus.h"
@@ -115,6 +120,7 @@ Sd SD; Settings ui_settings; Jingle_ jingle; std::vector<std::string> g_alerts, 
 void markUiDirty() {}
 // Terminus
 static std::map<std::string, std::string> T_wait; static std::vector<std::pair<int, std::string>> T_asks;
+static std::vector<std::string> T_played; static bool T_old = false;
 static int T_mins = 1; static bool T_loseDone = false, T_full = false, T_cut = false, T_damage = false, T_down = false; static int T_gets = 0, T_lists = 0;
 namespace terminus {
   bool linked() { return true; }
@@ -129,6 +135,7 @@ static void reply() {
     if (T_down) code = -1;
     else if (a.first == voicenotes::LIST) { T_lists++; b = "{\"notes\": ["; for (auto& n : T_wait) b += (b.back() == '[' ? "" : ", ") + ("{\"id\": \"" + n.first + "\", \"bytes\": " + std::to_string(n.second.size()) + "}"); b += "]}"; }
     else if (a.first == voicenotes::GET) { T_gets++; if (T_cut) code = -98; else b = T_wait[a.second]; if (T_damage) b[0] = 'X'; }
+    else if (a.first == voicenotes::PLAYED) { if (T_old) code = 404; else T_played.push_back(a.second); }
     else { T_wait.erase(a.second); if (T_loseDone) { T_loseDone = false; T_wait[a.second] = g_files["/voice/" + a.second + ".wav"]; code = -1; } }
     char* p = nullptr; if (code == 200) { p = (char*)malloc(b.size() + 1); memcpy(p, b.c_str(), b.size() + 1); }
     voicenotes::answer((voicenotes::Ask)a.first, code, p, b.size(), "problem");
@@ -207,6 +214,16 @@ int main() {
   T(!voicenotes::push());                                                  // none left: the next push unlocks
   T_wait[R] = note(2); run(130000); g_files["/voice/" + R + ".wav"] = "broken";
   T(voicenotes::push()); run(500); T(!jingle.playing() && !voicenotes::push() && voicenotes::pushHint() == "");  // a broken note can't hold the pager locked
+
+  // Terminus hears what was played
+  auto told = [](const std::string& id) { return std::count(T_played.begin(), T_played.end(), id); };
+  const std::string Q1 = "20261216-100000-cardputer-0000000d", Q2 = "20261216-110000-cardputer-0000000e", Q3 = "20261216-120000-cardputer-0000000f";
+  run(20000); T(told(A) == 1 && told(P) == 1 && g_files["/voice/to-tell.txt"].empty());       // each once
+  T_wait[Q1] = note(2); T_wait[Q2] = note(2); T_wait[Q3] = note(2); run(130000);
+  T(told(Q1) == 0); T(voicenotes::push()); run(4000); run(12000); T(told(Q1) == 1);           // soon, not at the next check
+  T_down = true; T(voicenotes::push()); run(4000); run(200000); T(told(Q2) == 0 && g_files["/voice/to-tell.txt"] == Q2 + "\n");
+  T_down = false; run(130000); T(told(Q2) == 1 && g_files["/voice/to-tell.txt"].empty());     // kept until it could be told
+  T_old = true; T(voicenotes::push()); run(4000); { const int l = T_lists; run(130000); T(T_lists > l && g_files["/voice/to-tell.txt"].empty()); }  // unknown there: dropped, and checks go on
   puts(bad ? "FAILED" : "all ok"); return bad ? 1 : 0;
 }
 #endif

@@ -7,6 +7,7 @@
 #include "terminus.h"
 #include "terminus_ca.h"
 #include "voicenotes.h"
+#include "wifitexts.h"
 #include "voice_util.h"
 #include "where.h"
 #include "app.h"
@@ -139,8 +140,8 @@ static const char* save(const char* key, const String& v) {
 }
 
 // ---- the request task ---------------------------------------------------------------------
-enum Kind : uint8_t { GET_STATE, SEND, POS, BACKUP, VOICE_LIST, VOICE_GET, VOICE_DONE };   // VOICE_*: in voicenotes::Ask's order; r.to holds the note's id   // POS: r.text holds the JSON body; BACKUP: r.blob (PSRAM, the task frees it)
-struct Req { Kind kind; bool awayOnly; char* blob; size_t blobLen; char to[72]; char text[168]; char home[100], away[100], token[72]; };   // settings copied in: the task never reads cfg()
+enum Kind : uint8_t { GET_STATE, SEND, POS, BACKUP, VOICE_LIST, VOICE_GET, VOICE_DONE, VOICE_PLAYED, TEXT_GET, TEXT_SEND, TEXT_READ, VOICE_SEND };   // VOICE_*: in voicenotes::Ask's order; r.to holds the note's id   // POS: r.text holds the JSON body; BACKUP: r.blob (PSRAM, the task frees it)
+struct Req { Kind kind; bool awayOnly; char* blob; size_t blobLen; char to[72]; char text[168]; char extra[40]; char home[100], away[100], token[72]; };   // settings copied in: the task never reads cfg()
 struct Done { Kind kind; int code; uint8_t via; char* body; size_t len; };   // via: 0 none, 1 home, 2 away; body in PSRAM (free it)
 
 static QueueHandle_t s_reqQ = nullptr, s_doneQ = nullptr;
@@ -156,9 +157,13 @@ static int request(const String& base, const String& token, const Req& r, char**
   if (https && heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 48 * 1024) return -99;
   String url = base;
   while (url.endsWith("/")) url.remove(url.length() - 1);
-  url += r.kind == GET_STATE ? "/pager/state" : r.kind == SEND ? "/pager/send" : r.kind == POS ? "/pager/pos" : r.kind == BACKUP ? "/pager/backup" : "/pager/voice";
-  if (r.kind == VOICE_GET || r.kind == VOICE_DONE) { url += "/"; url += r.to; }
+  url += r.kind == GET_STATE ? "/pager/state" : r.kind == SEND ? "/pager/send" : r.kind == POS ? "/pager/pos" : r.kind == BACKUP ? "/pager/backup" : r.kind == VOICE_SEND ? "/pager/voice" : r.kind >= TEXT_GET ? "/pager/texts" : "/pager/voice";
+  if (r.kind == TEXT_GET) { url += "?after="; url += r.to; }
+  if (r.kind == TEXT_READ) url += "/read";
+  if (r.kind == VOICE_SEND) { url += "?to="; url += r.to; }
+  if (r.kind == VOICE_GET || r.kind == VOICE_DONE || r.kind == VOICE_PLAYED) { url += "/"; url += r.to; }
   if (r.kind == VOICE_DONE) url += "/done";
+  if (r.kind == VOICE_PLAYED) url += "/played";
   WiFiClient plain;
   TlsClient secure;
   if (https) secure.setCACert(TERMINUS_CA);     // the token goes in this request: check who we're talking to
@@ -172,6 +177,10 @@ static int request(const String& base, const String& token, const Req& r, char**
     http.setTimeout(30000);
     http.addHeader("Content-Type", "application/json");
     code = http.POST((uint8_t*)r.blob, r.blobLen);
+  } else if (r.kind == VOICE_SEND) {              // up to 1 MB
+    http.setTimeout(30000);
+    http.addHeader("Content-Type", "audio/wav");
+    code = http.POST((uint8_t*)r.blob, r.blobLen);
   } else if (r.kind == POS) {
     http.addHeader("Content-Type", "application/json");
     code = http.POST((uint8_t*)r.text, strlen(r.text));
@@ -183,7 +192,15 @@ static int request(const String& base, const String& token, const Req& r, char**
     serializeJson(d, j);
     http.addHeader("Content-Type", "application/json");
     code = http.POST(j);
-  } else if (r.kind == VOICE_DONE) {
+  } else if (r.kind == TEXT_SEND || r.kind == TEXT_READ) {
+    JsonDocument d;
+    if (r.kind == TEXT_SEND) { d["to"] = r.to; d["text"] = r.text; d["cid"] = r.extra; }
+    else { d["from"] = r.to; d["id"] = r.extra; }
+    String j;
+    serializeJson(d, j);
+    http.addHeader("Content-Type", "application/json");
+    code = http.POST(j);
+  } else if (r.kind == VOICE_DONE || r.kind == VOICE_PLAYED) {
     code = http.POST((uint8_t*)"{}", 2);
   } else {
     code = http.GET();
@@ -548,6 +565,10 @@ void tick() {
   if (!s_doneQ) return;
   Done d;
   while (xQueueReceive(s_doneQ, &d, 0) == pdTRUE) {
+    if (d.kind >= TEXT_GET) {
+      wifitexts::answer((wifitexts::Ask)(d.kind - TEXT_GET), d.code, d.body, d.len, failText(d.code).c_str());
+      continue;
+    }
     if (d.kind >= VOICE_LIST) {                    // theirs, with the body
       voicenotes::answer((voicenotes::Ask)(d.kind - VOICE_LIST), d.code, d.body, d.len, failText(d.code).c_str());
       continue;
@@ -597,6 +618,22 @@ bool askVoice(uint8_t what, const char* id) {
   Req r{};
   r.kind = (Kind)(VOICE_LIST + what);
   strlcpy(r.to, id, sizeof(r.to));
+  return ask(r);
+}
+bool sendVoice(const char* to, uint8_t* wav, size_t len) {
+  Req r{};
+  r.kind = VOICE_SEND;
+  strlcpy(r.to, to, sizeof(r.to));
+  r.blob = (decltype(r.blob))wav;
+  r.blobLen = len;
+  return ask(r);
+}
+bool askText(uint8_t what, const char* to, const char* text, const char* extra) {
+  Req r{};
+  r.kind = (Kind)(TEXT_GET + what);
+  strlcpy(r.to, to, sizeof(r.to));
+  strlcpy(r.text, text, sizeof(r.text));
+  strlcpy(r.extra, extra, sizeof(r.extra));
   return ask(r);
 }
 int voiceMins() { return cfg().vn.toInt(); }

@@ -59,6 +59,8 @@
 #include "fieldtools.h"
 #include "netwifi.h"
 #include "terminus.h"
+#include "wifitexts.h"
+#include "voicerec.h"
 #include "fx.h"
 #include "regional.h"
 #include "extport.h"
@@ -219,7 +221,7 @@ uint16_t app::unreadIds(uint32_t* ids, uint16_t max) {
   ConvKey keys[64];
   const uint16_t convs = history.conversations(keys, 64);
   uint16_t n = 0;
-  for (const uint8_t type : { CONV_CONTACT, CONV_CHANNEL })
+  for (const uint8_t type : { CONV_DEVICE, CONV_CONTACT, CONV_CHANNEL })
     for (uint16_t i = 0; i < convs && n < max; i++) {
       bool mentionsOnly;
       if (keys[i].type == type && countsUnread(keys[i], mentionsOnly)) n += history.unreadIds(keys[i], mentionsOnly, ids + n, max - n);
@@ -772,6 +774,11 @@ static void alert(const char* title, const char* text, AlertKind kind, bool sile
   ext::alert();
 }
 void app::alertVoice(const char* title, const char* text) { alert(title, text, AlertKind::Dm); }
+void app::alertText(const char* title, const char* text, bool silent) { alert(title, text, AlertKind::Dm, silent); }
+
+bool app::chatOpen(const ConvKey& k) {
+  return g_openConv == k && !dimmer.asleep() && !(nav.top() && nav.top()->isLock());
+}
 
 static void onNodeEvent(NodeEvent e, const void* arg) {
   switch (e) {
@@ -781,7 +788,7 @@ static void onNodeEvent(NodeEvent e, const void* arg) {
       const ConvKey k = ConvKey::contact(c->id.pub_key);
       HistMsg* m = history.last(k);
       if (!m) return;
-      const bool open = g_openConv == k && !dimmer.asleep();
+      const bool open = app::chatOpen(k);
       if (open) { history.markRead(k); if (ui_settings.keyHaptics) haptic.tick(); return; }
       const bool room = e == NodeEvent::RoomMsg;
       const uint8_t mode = notifyMode(k);
@@ -802,7 +809,7 @@ static void onNodeEvent(NodeEvent e, const void* arg) {
       HistMsg* m = history.last(k);
       if (!m) return;
       if (ui_settings.ignoreOneChar && strlen(m->text) <= 1) { if (g_openConv == k) history.markRead(k); return; }
-      if (g_openConv == k && !dimmer.asleep()) { history.markRead(k); return; }
+      if (app::chatOpen(k)) { history.markRead(k); return; }
       const bool mention = m->flags & HF_MENTION;
       const uint8_t mode = notifyMode(k);
       if (mode == NM_MUTED) return;
@@ -2651,6 +2658,8 @@ void loop() {
   ota::tick();
   terminus::tick();
   voicenotes::tick();
+  voicerec::tick();
+  wifitexts::tick();
   report::tick();
   ext::tick();
   motion::tick(dimmer.asleep());

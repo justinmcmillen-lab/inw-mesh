@@ -247,7 +247,7 @@ uint16_t History::rescue(bool force) {
   clears.load();
   for (size_t i = mine; i < pool.n; i++) {
     const HistMsg& m = pool.p[i].m;
-    if ((m.conv.type != CONV_CONTACT && m.conv.type != CONV_CHANNEL) || !m.text[0] || clears.gone(m)) pool.p[i].dup = true;
+    if ((m.conv.type != CONV_CONTACT && m.conv.type != CONV_CHANNEL && m.conv.type != CONV_DEVICE) || !m.text[0] || clears.gone(m)) pool.p[i].dup = true;
   }
   std::vector<uint32_t> idx;
   idx.reserve(pool.n);
