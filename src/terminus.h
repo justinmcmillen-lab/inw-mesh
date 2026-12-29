@@ -23,6 +23,9 @@ namespace terminus {
   void open();                     // the Terminus screen (Tools)
   void usb(const char* args);      // the "terminus ..." USB command
 
+  // From node.cpp, for each new DM: "where" from Terminus itself is answered with our position.
+  void onDM(const uint8_t* pub, const char* text);
+
   // For voicenotes.cpp, which shares this link, its token and its settings file.
   bool linked();                                   // there is a token
   bool askVoice(uint8_t what, const char* id);     // a voicenotes::Ask; the answer goes to voicenotes::answer()

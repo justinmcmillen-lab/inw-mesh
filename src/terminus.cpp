@@ -8,6 +8,7 @@
 #include "terminus_ca.h"
 #include "voicenotes.h"
 #include "voice_util.h"
+#include "where.h"
 #include "app.h"
 #include "node.h"
 #include "history.h"
@@ -375,6 +376,40 @@ static void posTick() {
   sendPosition(false);
 }
 
+// "where" from Terminus (the web page or the Mac widget): answer with a position now, by the
+// same way as a report. Only Terminus's exact key may ask, never a contact that merely has
+// its name. Without a fix, wait up to 2 minutes for one, then say so in a DM.
+static uint32_t s_askAt = 0, s_askNext = 0;      // asked at (0 = nothing to answer), next try
+
+void onDM(const uint8_t* pub, const char* text) {
+  uint8_t key[32];
+  if (cfg().key.length() != 64 || !mesh::Utils::fromHex(key, 32, cfg().key.c_str()) || memcmp(key, pub, 32)) return;
+  if (!isWhere(text) || s_askAt) return;
+  s_askAt = millis() | 1;
+  s_askNext = millis() + 4000;                    // our ack for the question goes first
+}
+
+static void askTick() {
+  if (!s_askAt || !g_node || (int32_t)(millis() - s_askNext) < 0) return;
+  s_askNext = millis() + 5000;
+  const bool giveUp = millis() - s_askAt > 120000UL;
+  if (havePosition()) {
+    sendPosition(true);
+    if (s_posLast != "lora busy" || giveUp) s_askAt = 0;
+    return;
+  }
+  if (gps.started() && !giveUp) return;
+  char line[120];
+  const GpsFix& f = gps.fix();
+  if (!gps.started()) snprintf(line, sizeof(line), "gps is off on the pager, battery %u%%", app::batteryPct());
+  else if (f.updatedAt && (f.lat || f.lon))
+    snprintf(line, sizeof(line), "no gps fix now, battery %u%%. last fix %lu min ago: %.5f,%.5f", app::batteryPct(),
+             (unsigned long)((millis() - f.updatedAt) / 60000UL), f.lat, f.lon);
+  else snprintf(line, sizeof(line), "no gps fix yet, battery %u%%", app::batteryPct());
+  ContactInfo c;
+  if (!(findRadio(c) || addRadioFromKey(c)) || g_node->sendDM(c.id.pub_key, line, 0) || millis() - s_askAt > 180000UL) s_askAt = 0;
+}
+
 // ---- backups to Terminus ------------------------------------------------------------------------
 // The same MeshCore export as Settings > Backups > export (name, keys, radio, position,
 // channels, contacts), built in PSRAM instead of on the card, then POST /pager/backup.
@@ -507,6 +542,7 @@ static void backupTick() {
 }
 
 void tick() {
+  askTick();
   posTick();
   backupTick();
   if (!s_doneQ) return;

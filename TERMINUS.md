@@ -52,6 +52,14 @@ Terminus stores the reports in `~/meshcore/positions.jsonl` and shows them on it
 (`http://<terminus>:8095/map`, tailnet only): the track, the latest position, and every
 contact that shares a position in its adverts. *send position now* sends one at once.
 
+### Asking where the pager is (t11)
+
+Send the pager `where` (or `gps`, `location`, `where are you?`) from Terminus's web page or the
+Mac widget. It answers with its position the same way as a report, so it shows on the map, not in
+the chat. Only Terminus's own key can ask. With no fix it waits up to 2 minutes, then answers with
+a DM saying so (and its last fix, if it had one). It works with *share every* off; GPS must be on.
+Test for the wording: `tools/test_where.cpp`.
+
 ### Backup to Terminus
 
 Once a day on Wi-Fi (not in the first hour after a start), and from *back up now*, the

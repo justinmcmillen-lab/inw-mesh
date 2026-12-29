@@ -13,6 +13,7 @@
 #include <helpers/esp32/SerialBLEInterface.h>
 #include <helpers/TxtDataHelpers.h>
 #include <helpers/AdvertDataHelpers.h>
+#include "terminus.h"
 
 // Same values MyMesh.cpp uses internally.
 #ifndef REQ_TYPE_GET_STATUS
@@ -330,6 +331,7 @@ void InwNode::onMessageRecv(const ContactInfo& from, mesh::Packet* pkt, uint32_t
         !strncmp(prev->text, text, sizeof(prev->text) - 1)) {
       had = prev->id;
       gotDM(from.id.pub_key, ts, hash, had);      // and its own retries after this one
+      terminus::onDM(from.id.pub_key, text);      // "where" asked again is asked again
     }
   }
   if (had) { history.bumpRepeat(had); return; }
@@ -344,6 +346,7 @@ void InwNode::onMessageRecv(const ContactInfo& from, mesh::Packet* pkt, uint32_t
   keepRoute(id, pkt);
   gotDM(from.id.pub_key, ts, hash, id);
   emit(room ? NodeEvent::RoomMsg : NodeEvent::DirectMsg, &from);
+  if (!room) terminus::onDM(from.id.pub_key, text);
 }
 
 void InwNode::onSignedMessageRecv(const ContactInfo& from, mesh::Packet* pkt, uint32_t ts,
