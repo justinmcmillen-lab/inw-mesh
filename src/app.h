@@ -35,6 +35,7 @@ namespace app {
   bool     radioOk();
   const char* radioFault();       // why the radio is down, when radioOk() is false
   uint16_t unread();
+  uint16_t unreadIds(uint32_t* ids, uint16_t max);   // the messages unread() counts: direct ones first, oldest first in each chat
   void     applyDisplay();        // brightness, timeouts, keyboard light
   void     applySound();
   void     applyHaptics();

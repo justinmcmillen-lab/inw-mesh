@@ -43,6 +43,8 @@ public:
   virtual void render(bool full) {}
   virtual bool isHome() { return false; }
   virtual bool isLock() { return false; }
+  virtual bool usesWheel() { return false; }     // a lock screen where turning the wheel does something
+  virtual bool showingMessage() { return false; } // a lock screen showing a message: stays lit longer
   virtual bool wantsAllKeys() { return false; }  // don't treat letters as shortcuts
   bool dirty = true;
 };

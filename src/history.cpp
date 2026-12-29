@@ -425,13 +425,30 @@ uint16_t History::totalUnread() {
   return total;
 }
 
+uint16_t History::unreadIds(const ConvKey& k, bool mentionsOnly, uint32_t* ids, uint16_t max) {
+  const uint32_t mark = readMark(k);
+  uint16_t n = 0;
+  for (uint16_t i = 0; i < _count && n < max; i++) {
+    const HistMsg* m = at(i);
+    if (m->conv == k && !(m->flags & HF_OUT) && (!mentionsOnly || (m->flags & HF_MENTION)) && m->id > mark) ids[n++] = m->id;
+  }
+  return n;
+}
+
 void History::markRead(const ConvKey& k) {
   HistMsg* l = last(k);
-  if (!l) return;
+  if (l) setRead(k, l->id);
+}
+
+void History::markReadTo(const ConvKey& k, uint32_t id) {
+  if (id > readMark(k)) setRead(k, id);
+}
+
+void History::setRead(const ConvKey& k, uint32_t id) {
   for (uint8_t i = 0; i < _readCount; i++) {
     if (_reads[i].k == k) {
-      if (_reads[i].id == l->id) return;
-      _reads[i].id = l->id;
+      if (_reads[i].id == id) return;
+      _reads[i].id = id;
       saveReads(); gen++;
       return;
     }
@@ -440,7 +457,7 @@ void History::markRead(const ConvKey& k) {
     memmove(_reads, _reads + 1, sizeof(ReadMark) * (READ_MAX - 1));
     _readCount--;
   }
-  _reads[_readCount++] = { k, l->id };
+  _reads[_readCount++] = { k, id };
   saveReads(); gen++;
 }
 

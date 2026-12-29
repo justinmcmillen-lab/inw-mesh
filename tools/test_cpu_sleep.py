@@ -57,6 +57,17 @@ inline void esp_sleep_disable_wakeup_source(int s) { enabledSources &= s==ESP_SL
 #include <esp_sleep.h>
 inline int64_t esp_timer_get_time() { return clockUs; }
 ''',
+    'soc/soc.h': r'''#pragma once
+#include <cstdint>
+inline uint32_t usbReg=0;
+#define REG_READ(r) (r)
+#define REG_WRITE(r,v) ((r)=(v))
+''',
+    'soc/usb_serial_jtag_reg.h': r'''#pragma once
+#define USB_SERIAL_JTAG_CONF0_REG usbReg
+#define USB_SERIAL_JTAG_PAD_PULL_OVERRIDE 1u
+#define USB_SERIAL_JTAG_DP_PULLUP 2u
+''',
     'driver/gpio.h': r'''#pragma once
 #include <esp_sleep.h>
 #include <Arduino.h>
@@ -66,12 +77,14 @@ inline int intr[49]={};
 inline bool wakes[49]={};
 inline int gpio_wakeup_enable(int pin, int trigger) { wakes[pin]=true; intr[pin]=trigger; return pin==badPin ? pinResult : 0; }
 inline void gpio_wakeup_disable(int pin) { wakes[pin]=false; }
+inline void gpio_sleep_sel_dis(int) {}
 inline void gpio_set_intr_type(int pin, int trigger) { intr[pin]=trigger; }
 inline int esp_light_sleep_start() {
   ++calls;
   if (radioOnEntry) radioLevel=1;
   assert(wakes[14] && wakes[0] && wakes[8]==expectImu);
-  assert(!wakes[7] && !wakes[40] && !wakes[41] && !wakes[6]);
+  // Pushing the wheel wakes it, unless it's already held down; turning it never does.
+  assert(wakes[7]==(wheelPress==HIGH) && !wakes[40] && !wakes[41] && !wakes[6]);
   clockUs+=injectedRadio ? 7000 : timerUs;
   return result;
 }
@@ -87,6 +100,7 @@ inline int esp_light_sleep_start() {
 #include "cpu_sleep.h"
 #include "sleep_deadline.h"
 #include "battery_schedule.h"
+void inwRadioKick() {}
 namespace power {
   bool saving=true;
   uint32_t mhz=80;
@@ -133,10 +147,12 @@ int main() {
   assert(!wakes[14] && !wakes[0] && intr[14]==GPIO_INTR_POSEDGE && intr[0]==GPIO_INTR_DISABLE);
   assert(!wakes[7] && !wakes[40] && !wakes[41]);
   assert(lightSleepLastMs()==30000 && lightSleepMaxMs()==30000);
+  wheelPress=1;   // let go: from here on it can wake the pager
   assert(enabledSources==0);
   // Even a high IMU line cannot block sleep or add a motion wake source.
   idle.imuIrq=true; imuLevel=1;
   assert(idleLightSleep(idle) && calls==2 && !wakes[8]);
+  assert(!wakes[7] && intr[7]==GPIO_INTR_DISABLE);
   idle.imuIrq=false; imuLevel=0;
   calls=1; // remaining checks count from this baseline
   // Playback temporarily blocks sleep, then allows it again without a reset.

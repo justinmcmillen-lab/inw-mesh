@@ -168,6 +168,11 @@ static void keepOutputsInSleep() {
   }
 }
 
+// The wheel's push has a pin of its own on the pager.
+#if defined(PIN_ROTARY_PRESS) && PIN_ROTARY_PRESS >= 0 && PIN_ROTARY_PRESS != PIN_BUTTON
+#define WHEEL_WAKE 1
+#endif
+
 bool idleLightSleep(const SleepInputs& in) {
   // Manual light sleep is deliberately separate from the working 80 MHz policy.
   // Never suspend I2S, GPS UART, a wireless stack or an outbound mesh operation.
@@ -193,14 +198,22 @@ bool idleLightSleep(const SleepInputs& in) {
   // Like MeshCore's ESP32 repeater: mask this core's ISR servicing while the
   // radio GPIO has a level wake trigger, then restore its rising-edge IRQ.
   // Sleep until an IRQ or the earliest useful deadline, up to 30 seconds.
-  // Keyboard and wheel deliberately have NO wake trigger, matching SquatchMesh.
+  // The keyboard and turning the wheel deliberately have NO wake trigger, matching
+  // SquatchMesh. Pushing the wheel has one (homelab fork: it lights the lock face), unless
+  // it's already down: held in a pocket, it must not keep the pager awake.
   phase(R::Sleeping, in.screenOff);
   const char* stage = "timer wake";
   const int radioBefore = digitalRead(PIN_LORA_DIO1), buttonBefore = digitalRead(PIN_BUTTON);
   esp_err_t err = esp_sleep_enable_timer_wakeup((uint64_t)budgetMs * 1000ULL);
+#ifdef WHEEL_WAKE
+  const bool wheel = digitalRead(PIN_ROTARY_PRESS) == HIGH;
+#endif
   portENTER_CRITICAL(&s_mux);
   if (err == ESP_OK) { stage = "radio wake"; err = gpio_wakeup_enable((gpio_num_t)PIN_LORA_DIO1, GPIO_INTR_HIGH_LEVEL); }
   if (err == ESP_OK) { stage = "button wake"; err = gpio_wakeup_enable((gpio_num_t)PIN_BUTTON, GPIO_INTR_LOW_LEVEL); }
+#ifdef WHEEL_WAKE
+  if (err == ESP_OK && wheel) { stage = "wheel wake"; err = gpio_wakeup_enable((gpio_num_t)PIN_ROTARY_PRESS, GPIO_INTR_LOW_LEVEL); }
+#endif
   if (err == ESP_OK) { stage = "GPIO wake"; err = esp_sleep_enable_gpio_wakeup(); }
   // Nothing is plugged in (USB blocks sleep), but a cable may be while it naps, and a
   // sleeping chip can't answer the computer: it asked a few times, marked the pager
@@ -219,6 +232,10 @@ bool idleLightSleep(const SleepInputs& in) {
   gpio_set_intr_type((gpio_num_t)PIN_LORA_DIO1, GPIO_INTR_POSEDGE);
   gpio_wakeup_disable((gpio_num_t)PIN_BUTTON);
   gpio_set_intr_type((gpio_num_t)PIN_BUTTON, GPIO_INTR_DISABLE);
+#ifdef WHEEL_WAKE
+  gpio_wakeup_disable((gpio_num_t)PIN_ROTARY_PRESS);
+  gpio_set_intr_type((gpio_num_t)PIN_ROTARY_PRESS, GPIO_INTR_DISABLE);
+#endif
   portEXIT_CRITICAL(&s_mux);
   // A packet that arrived during the nap raised DIO1 while the pin was set to wake on
   // its level, so the rising edge the radio interrupt waits for has already gone by:

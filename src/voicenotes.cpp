@@ -196,6 +196,15 @@ bool push() {
   return true;
 }
 
+uint8_t pushCount() {
+  if (!nextForPush()) return 0;
+  int n = 0;
+  for (const Note& x : s_notes)
+    if (!x.played && std::find(s_pushed.begin(), s_pushed.end(), x.id) == s_pushed.end()) n++;
+  return (uint8_t)min(n, 99);
+}
+bool busy() { return s_p != P_IDLE; }
+
 String pushHint() {
   if (s_p != P_IDLE) return "playing a voice note - push the roller to stop";
   const Note* n = nextForPush();

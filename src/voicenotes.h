@@ -17,6 +17,8 @@ namespace voicenotes {
   // The roller pushed on the lock or home screen, or with the screen off: plays the oldest
   // new note, or stops the one playing. False: nothing to do here, it's an ordinary push.
   bool push();
+  uint8_t pushCount();             // new notes a push would get to
+  bool busy();                     // one is playing, or about to
   String pushHint();               // what a push would do now, for those screens; "" = nothing
   // terminus.cpp hands over each answer here. body is in PSRAM and now ours to free.
   void answer(Ask what, int code, char* body, size_t len, const char* problem);

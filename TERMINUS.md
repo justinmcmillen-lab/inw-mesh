@@ -78,14 +78,27 @@ Tools › **voice notes**. The Cardputer (Voice Notes app or Zero Bot) and the W
 send a recording of up to 30 s to Terminus, which holds it for the pager. The pager looks
 every minute while on Wi-Fi (*check every*: off, 1, 2, 5, 10, 30), downloads each note to
 `/voice` on the **SD card** (required), tells Terminus it has it, and alerts as for a DM.
-**A push of the roller plays a new note** (t10) on the lock and home screens and with the screen
-off, oldest first; a push while it plays stops it. Those screens say so while a note waits. On
+**A push of the roller plays a new note** (t10) on the home screen and with the screen off,
+oldest first; a push while it plays stops it. On the lock screen it's a button (below). On
 other screens the roller keeps its own job, and with sounds off it never plays. In the list,
 press a note to play it, press again to stop. Played notes move to `/voice/played`; the last
 20 are kept. Nothing is fetched twice, and Terminus keeps a note until it's safely on the card.
 
 Code: `src/voicenotes.*`, `src/voice_util.h`, `JinglePlayer::playPcm` in `src/audio_jingle.h`.
 Tests that run on a computer: `sh tools/test_voicenotes.sh` and `tools/test_voice_util.cpp`.
+
+### The lock screen (t12)
+
+**A push of the roller wakes the pager** to the lock screen, from a power-saving nap too. Turning
+it and the keys still do nothing with the screen off. (If a voice note waits, that push plays it.)
+
+When something is waiting, the lock screen has buttons: **Play voice**, **Read** and **Unlock**.
+Turn the roller to pick one, push to do it; the first is picked already. **Read** shows the
+unread messages large, one at a time, direct ones first: push for the next, turn to go back and
+forth, `R` to reply (unlocks into that chat), Backspace to stop. A message counts as read once
+you've pushed on from it or closed it; one left showing until the screen goes dark stays unread.
+
+Code: `LockView` in `src/home.cpp`, `src/lock_inbox.h` (test: `tools/test_lock_inbox.cpp`).
 
 ### Wi-Fi networks (t9)
 

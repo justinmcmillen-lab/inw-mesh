@@ -202,13 +202,29 @@ static bool channelJoined(const ConvKey& k) {
 // nothing; one set to @mentions only (itself, or a channel under Settings >
 // Notifications > "only when @mentioned" or with channel notifications off) adds only
 // the messages that mention this node. The Messages list still shows every unread one.
-static uint16_t countedUnread(const ConvKey& k) {
-  if (k.type == CONV_CHANNEL && !channelJoined(k)) return 0;
+static bool countsUnread(const ConvKey& k, bool& mentionsOnly) {
+  if (k.type == CONV_CHANNEL && !channelJoined(k)) return false;
   const uint8_t mode = notifyMode(k);
-  if (mode == NM_MUTED) return 0;
-  const bool mentionsOnly = mode == NM_MENTIONS ||
+  if (mode == NM_MUTED) return false;
+  mentionsOnly = mode == NM_MENTIONS ||
       (mode == NM_DEFAULT && k.type == CONV_CHANNEL && (!ui_settings.notifyChannel || ui_settings.channelMentionsOnly));
+  return true;
+}
+static uint16_t countedUnread(const ConvKey& k) {
+  bool mentionsOnly;
+  if (!countsUnread(k, mentionsOnly)) return 0;
   return mentionsOnly ? history.unreadMentions(k) : history.unread(k);
+}
+uint16_t app::unreadIds(uint32_t* ids, uint16_t max) {
+  ConvKey keys[64];
+  const uint16_t convs = history.conversations(keys, 64);
+  uint16_t n = 0;
+  for (const uint8_t type : { CONV_CONTACT, CONV_CHANNEL })
+    for (uint16_t i = 0; i < convs && n < max; i++) {
+      bool mentionsOnly;
+      if (keys[i].type == type && countsUnread(keys[i], mentionsOnly)) n += history.unreadIds(keys[i], mentionsOnly, ids + n, max - n);
+    }
+  return n;
 }
 
 uint16_t app::unread() {
@@ -2515,9 +2531,10 @@ void loop() {
   const bool raised = motion::takeRaise() &&
     !(dimmer.asleep() && power::lightSleep() && power::cpuSaving());
 
-  // A voice note is waiting (or playing): on the lock and home screens, and with the screen
-  // off, a push of the roller plays (or stops) it. Any other screen keeps its own push.
-  if (press && (dimmer.asleep() || (nav.top() && (nav.top()->isLock() || nav.top()->isHome()))) && voicenotes::push()) {
+  // A voice note is waiting (or playing): on the home screen, and with the screen off, a push
+  // of the roller plays (or stops) it. The lock screen has a button for it (home.cpp), and any
+  // other screen keeps its own push.
+  if (press && (dimmer.asleep() || (nav.top() && nav.top()->isHome())) && voicenotes::push()) {
     press = false;
     if (dimmer.asleep()) {
       if (ui_settings.lockOnSleep) app::lock();
@@ -2529,21 +2546,21 @@ void loop() {
   }
 
   if (dimmer.asleep()) {
-    // Screen off: only the side button wakes it, or lifting the pager into view.
-    // Keys and the wheel get pressed in a pocket, and each stray wake lit the
-    // screen and let the next bump unlock it. Their events were read above so they
+    // Screen off: the side button wakes it, a push of the wheel (homelab fork: always to
+    // the lock face), or lifting the pager into view. Keys and turns of the wheel happen
+    // in a pocket, and each stray wake lit the screen and let the next bump unlock it. Their events were read above so they
     // don't pile up; here they are dropped. A raise lands on the lock face, which
     // goes dark again in 10 s if nobody unlocks it.
-    if (btnPress || raised) {
-      if (raised && !btnPress) Serial.println("[motion] raised into view: screen on");
-      if (ui_settings.lockOnSleep) app::lock();
+    if (btnPress || raised || press) {
+      if (raised && !btnPress && !press) Serial.println("[motion] raised into view: screen on");
+      if (ui_settings.lockOnSleep || press) app::lock();
       screenWakeAnimated();
     }
   } else if (detents || press || anyKey || btnTap) {
     // With wheel-only unlock, on the lock screen only a wheel press counts as someone
     // using it, so stray keys can't keep a pocketed screen lit.
     const bool onLock = nav.top() && nav.top()->isLock();
-    if (!onLock || !ui_settings.wheelUnlock || press || btnTap) dimmer.note();
+    if (!onLock || !ui_settings.wheelUnlock || press || btnTap || (detents && nav.top()->usesWheel())) dimmer.note();
     if (btnTap) {
       // Like a phone: a tap of the side button locks and turns the screen off,
       // with the theme's turn-off animation.
@@ -2675,7 +2692,7 @@ void loop() {
   }
   // Woken onto the lock screen and left alone (a message, a bump of the button):
   // back to sleep in 10 s instead of waiting out the dim and sleep timers.
-  if (!dimmer.asleep() && nav.top() && nav.top()->isLock() && dimmer.idleFor() > 10000UL) dimmer.sleepNow();
+  if (!dimmer.asleep() && nav.top() && nav.top()->isLock() && dimmer.idleFor() > (nav.top()->showingMessage() ? 60000UL : 10000UL)) dimmer.sleepNow();
   gpsSchedule();
 
   // Each dim goes in the log with how long nothing had been touched and where, so a
@@ -2751,7 +2768,7 @@ void loop() {
   // Screen state is the only CPU policy input. Notifications, sound and radio
   // work all stay at 80 MHz while the screen is off, when saving is enabled.
   power::updateCpu(dimmer.asleep());
-  // Keep the original screen-wake policy above: no keyboard/wheel wake here.
+  // Keep the screen-wake policy above: no keyboard or wheel-turn wake here.
   // Motion only blocks sleep during sampling bursts or its explicit fallback.
   const bool peripheralSaving = power::lightSleep() && power::cpuSaving() && dimmer.asleep();
   haptic.idlePower(peripheralSaving);

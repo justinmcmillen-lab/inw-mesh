@@ -1,4 +1,5 @@
 #include "voicenotes.h"
+#include "lock_inbox.h"
 #include "app.h"
 #include "carousel.h"
 #include "mascot.h"
@@ -125,8 +126,12 @@ public:
   // What's already waiting when it locks isn't news to the sasquatch.
   LockView() : _wasPlugged(app::pluggedIn()), _seenUnread(app::unread()) {}
   bool isLock() override { return true; }
+  bool usesWheel() override { return _pages.open() || _choices.any(); }
+  bool showingMessage() override { return _pages.open(); }
   void draw(Canvas& d) override {
     const Theme& t = nav.theme();
+    if (_pages.open()) { drawPage(d, t); return; }
+    waiting();
     drawStatusBar(d, t, false);          // the big clock below is the time here
     const bool hasUnread = app::unread() > 0;
     scenes::mascotLift() = _lift;         // mid-hop after a shake
@@ -141,6 +146,7 @@ public:
     d.setFont(&fonts::Font4);
     d.setTextColor(t.green, t.bg);
     d.drawString(app::timeValid() ? clockText(app::now()) : "--:--", 8, 182);
+    if (_choices.any()) { drawChoices(d, t); return; }
     d.setFont(&fonts::Font2);
     d.setTextColor(t.dim, t.bg);
     const uint16_t un = app::unread();
@@ -164,13 +170,18 @@ public:
       }
       _quipAt = millis();
     }
-    const String voice = voicenotes::pushHint();     // a push plays it rather than unlocking: say so
-    d.setTextColor(voice.length() ? t.amber : t.greenDim, t.bg);
-    d.drawString(voice.length() ? voice.c_str() : _quip, 8, 206);
+    d.setTextColor(t.greenDim, t.bg);
+    d.drawString(_quip, 8, 206);
   }
   void tick() override {
+    if (dimmer.asleep()) {
+      if (_pages.open()) closePages(_pages.seenIfDark());
+      _choices.reset();
+      return;
+    }
+    if (_pages.open()) return;               // a page of text: nothing moves
     // Animate only while someone is looking at it: not dimmed, not off.
-    if (dimmer.asleep() || dimmer.dimmed()) return;
+    if (dimmer.dimmed()) return;
 #if BOARD_SCENE_STEP_MS
     if (millis() - _step < 42) return;
 #else
@@ -211,11 +222,200 @@ public:
   }
   // By default only a wheel press unlocks: keys and wheel turns happen in a pocket,
   // and any of them used to open the pager. Settings can allow any key again.
-  void rotate(int) override { if (ui_settings.wheelUnlock) hint(); else nav.pop(); }
-  void press() override { nav.pop(); }
-  void key(char) override { if (ui_settings.wheelUnlock) hint(); else nav.pop(); }
-  bool backspace() override { if (ui_settings.wheelUnlock) hint(); else nav.pop(); return true; }
+  // With something waiting (homelab fork), the wheel picks Play, Read or Unlock and a push
+  // does it; Read shows the unread messages one at a time, still locked.
+  void rotate(int n) override {
+    dirty = true;
+    if (_pages.open()) { _pages.turn(n); return; }
+    waiting();
+    if (_choices.any()) _choices.turn(n);
+    else if (ui_settings.wheelUnlock) hint();
+    else nav.pop();
+  }
+  void press() override {
+    dirty = true;
+    if (_pages.open()) {
+      if (_pages.last()) closePages(_pages.seenIfClosed());
+      else _pages.turn(1);
+      return;
+    }
+    waiting();
+    switch (_choices.at()) {
+      case lockbox::PLAY: voicenotes::push(); _checked = 0; break;   // one that can't be played isn't offered again
+      case lockbox::READ: _pages.start(app::unreadIds(_pages.ids, lockbox::Pages::MAX)); break;
+      default: nav.pop();
+    }
+  }
+  void key(char c) override {
+    if (_pages.open()) { if (c == 'r' || c == 'R') reply(); return; }
+    if (ui_settings.wheelUnlock) hint(); else nav.pop();
+  }
+  bool backspace() override {
+    if (_pages.open()) { closePages(_pages.seenIfClosed()); return true; }
+    if (ui_settings.wheelUnlock) hint(); else nav.pop();
+    return true;
+  }
 private:
+  // ---- what's waiting (lock_inbox.h) --------------------------------------------------
+  // Looked up again when a message came or was read, and every second for voice notes.
+  void waiting() {
+    const uint32_t now = millis();
+    const uint16_t un = app::unread();               // kept by it, so cheap
+    const bool texts = _gen != history.gen || un != _un;
+    if (_checked && !texts && now - _checked < 1000) return;
+    _checked = now | 1;
+    _notes = voicenotes::pushCount();
+    uint32_t first = 0;
+    if (texts) {
+      _gen = history.gen;
+      _un = un;
+      _peek[0] = 0;
+      if (un) app::unreadIds(&first, 1);
+      _texts = first != 0;
+    }
+    _choices.update(_notes || voicenotes::busy(), _texts);
+    const HistMsg* m = first ? history.find(first) : nullptr;
+    if (!m) return;
+    char line[200];
+    snprintf(line, sizeof(line), "%s: %s", from(*m), m->text);
+    sanitize(line, _peek, sizeof(_peek));
+  }
+
+  static const char* from(const HistMsg& m) {
+    if (m.conv.type == CONV_CONTACT && !(m.flags & HF_ROOM)) {
+      ContactInfo* c = g_node ? g_node->contactByPrefix(m.conv.id, 6) : nullptr;
+      if (c) return c->name;
+    }
+    return m.sender[0] ? m.sender : "someone";
+  }
+
+  // The chat it's in, when that isn't just the person: "#Public", a room's name.
+  static void place(const HistMsg& m, char* out, size_t cap) {
+    out[0] = 0;
+    if (!g_node) return;
+    if (m.conv.type == CONV_CHANNEL) {
+      ChannelDetails ch;
+      const int i = g_node->findChannelBySecret(m.conv.id);
+      if (i >= 0 && g_node->getChannel(i, ch)) strlcpy(out, ch.name, cap);
+    } else if (m.flags & HF_ROOM) {
+      ContactInfo* c = g_node->contactByPrefix(m.conv.id, 6);
+      if (c) strlcpy(out, c->name, cap);
+    }
+  }
+
+  void drawChoices(Canvas& d, const Theme& t) {
+    d.setFont(&fonts::Font2);
+    char label[lockbox::CHOICES][20];
+    const bool playing = voicenotes::busy();
+    if (playing) strlcpy(label[lockbox::PLAY], "Stop", sizeof(label[0]));
+    else snprintf(label[lockbox::PLAY], sizeof(label[0]), _notes > 1 ? "Play voice (%u)" : "Play voice", _notes);
+    const uint16_t un = app::unread();
+    snprintf(label[lockbox::READ], sizeof(label[0]), un > 1 ? "Read (%u)" : "Read", un);
+    strlcpy(label[lockbox::UNLOCK], "Unlock", sizeof(label[0]));
+    int x = L::W - 8;
+    for (int i = lockbox::CHOICES - 1; i >= 0; i--) {
+      if (!_choices.has((lockbox::Choice)i)) continue;
+      const int w = d.textWidth(label[i]) + 24;
+      x -= w;
+      const bool on = _choices.at() == i;
+      if (on) drawPill(d, x, 178, w, 22, t.green, t.bg, label[i]);
+      else drawPill(d, x, 178, w, 22, t.panel, t.txt, label[i]);
+      x -= 8;
+    }
+    // What a push does now, in words.
+    if (_choices.at() == lockbox::READ) {
+      char line[sizeof(_peek)];
+      strlcpy(line, _peek, sizeof(line) - 4);
+      d.setTextColor(t.amber, t.bg);
+      richFit(d, line, L::W - 16);
+      drawRich(d, line, 8, 204);
+      return;
+    }
+    const bool play = _choices.at() == lockbox::PLAY;
+    d.setTextColor(play ? t.amber : t.dim, t.bg);
+    d.drawString(play ? voicenotes::pushHint().c_str() : "push the wheel to unlock - turn it for the rest", 8, 204);
+  }
+
+  void drawPage(Canvas& d, const Theme& t) {
+    drawStatusBar(d, t);
+    d.setFont(&fonts::Font2);
+    const HistMsg* m = history.find(_pages.id());
+    char count[40];
+    snprintf(count, sizeof(count), "%u of %u", _pages.at + 1, _pages.n);
+    if (m) {
+      const char* ago = timeAgo(m->ts);
+      snprintf(count, sizeof(count), "%s   %u of %u", ago, _pages.at + 1, _pages.n);
+    }
+    const int cw = d.textWidth(count);
+    d.setTextColor(t.dim, t.bg);
+    d.drawString(count, L::W - 8 - cw, 25);
+    if (m) {
+      char where[36];
+      place(*m, where, sizeof(where));
+      d.setTextColor(nameInk(from(*m), t.txt), t.bg);
+      const int room = L::W - 32 - cw;
+      int x = 8 + min(room, widthUtf8(d, from(*m)));
+      drawUtf8(d, from(*m), 8, 25, room);
+      if (where[0] && x + 24 < 8 + room) {
+        d.setTextColor(t.dim, t.bg);
+        drawUtf8(d, (String("in ") + where).c_str(), x + 8, 25, room - x);
+      }
+    }
+    d.drawFastHLine(0, 44, L::W, t.line);
+    char text[sizeof(HistMsg::text) + 8];
+    sanitize(m ? m->text : "(that message is gone)", text, sizeof(text));
+    // Large, or the ordinary size when it wouldn't fit.
+    uint16_t starts[9]; uint8_t lens[9];
+    d.setFont(&fonts::Font4);
+    int rowH = 28, rows = wrapText(d, text, L::W - 16, starts, lens, 6);
+    if (rows > 5) { d.setFont(&fonts::Font2); rowH = 18; rows = wrapText(d, text, L::W - 16, starts, lens, 8); }
+    d.setTextColor(t.txt, t.bg);
+    richEmojiDrop(max(0, ((int)d.fontHeight() - 16) / 2));
+    for (int i = 0; i < rows; i++) drawRich(d, text + starts[i], 8, 54 + i * rowH, lens[i]);
+    richEmojiDrop(0);
+    d.setFont(&fonts::Font2);
+    d.drawFastHLine(0, 200, L::W, t.line);
+    d.setTextColor(t.dim, t.bg);
+    d.drawString(_pages.last() ? "push: done" : "push: next", 8, 204);
+    if (_pages.n > 1) { const char* s = "turn: back and forth"; d.drawString(s, (L::W - d.textWidth(s)) / 2, 204); }
+    d.drawString("R: reply", L::W - 8 - d.textWidth("R: reply"), 204);
+  }
+
+  // Back to the lock face, with the first `seen` pages marked as read. Each chat's messages
+  // are together and in order, so its last page seen is where its mark goes.
+  void closePages(uint16_t seen) {
+    for (uint16_t i = 0; i < seen && i < _pages.n; i++) {
+      const HistMsg* m = history.find(_pages.ids[i]);
+      const HistMsg* after = i + 1 < seen && i + 1 < _pages.n ? history.find(_pages.ids[i + 1]) : nullptr;
+      if (m && !(after && after->conv == m->conv)) history.markReadTo(m->conv, m->id);
+    }
+    _pages.close();
+    _checked = 0;
+    _choices.reset();
+    dirty = true;
+  }
+
+  // Unlocks into the chat of the message showing.
+  void reply() {
+    const HistMsg* m = history.find(_pages.id());
+    const ConvKey k = m ? m->conv : ConvKey();
+    ContactInfo* c = k.type == CONV_CONTACT && g_node ? g_node->contactByPrefix(k.id, 6) : nullptr;
+    const int ch = k.type == CONV_CHANNEL && g_node ? g_node->findChannelBySecret(k.id) : -1;
+    if (!c && ch < 0) { nav.toast("can't reply to that one"); return; }
+    closePages(_pages.seenIfClosed());
+    nav.pop();                               // this view lives until the next Nav::tick
+    if (c) app::openThreadForContact(c->id.pub_key);
+    else app::openThreadForChannel(ch);
+  }
+
+  lockbox::Choices _choices;
+  lockbox::Pages _pages;
+  uint32_t _checked = 0, _gen = 0;
+  uint16_t _un = 0;
+  uint8_t _notes = 0;
+  bool _texts = false;
+  char _peek[200] = "";
+
   void hint() {
     if (millis() - _hintAt < 3000) return;
     _hintAt = millis();
