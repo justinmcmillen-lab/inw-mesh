@@ -72,11 +72,19 @@ static const char* footerText() {
   return b;
 }
 
+// The Pond theme's creatures behind the menu's cards.
+static bool menuBackdrop(lgfx::LovyanGFX* d, const Theme& t, int w, int h) {
+  if (t.scene != SCENE_POND) return false;
+  if (d) scenes::pondMenu(*d, w, h, 19);
+  return true;
+}
+
 class HomeView : public View {
 public:
   HomeView() {
     s_carousel.begin(nav.display(), &nav.theme(), ITEMS, sizeof(ITEMS) / sizeof(ITEMS[0]));
     s_carousel.footer = footerText;
+    s_carousel.backdrop = menuBackdrop;
   }
   bool isHome() override { return true; }
   // Straight to the panel for smooth sliding, unless an overlay needs compositing.

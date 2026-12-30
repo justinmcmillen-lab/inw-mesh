@@ -145,6 +145,58 @@ inline void pondBacillus(const PondPen& p, float t) {
   p.thick(-0.8f, 0, 0.8f, 0, 0.32f, p.tint(pondc::BLUE, 0.45f));
 }
 
+// The menu's backdrop (carousel.h): the same creatures, held still. Placed round the cards:
+// the big ones show through the two side cards, the small ones sit above and below. Drawn
+// once into a picture, so it costs nothing while the menu is up. top: the status bar's height.
+inline void pondMenu(lgfx::LovyanGFX& d, int W, int H, int top) {
+  using namespace pondc;
+  const uint16_t deep = rgb(DEEP), lit = rgb(WATER);
+  auto water = [&](int y) { const float k = 1 - fabsf(y - H * 0.5f) / (H * 0.55f); return mix(deep, lit, k < 0 ? 0 : k); };
+  for (int y = top; y < H; y += 3) d.fillRect(0, y, W, min(3, H - y), water(y));
+  for (int i = 0; i < 9 * W / 480; i++) {
+    const uint32_t h = hash(i + 40);
+    const int r = 9 + (int)((h >> 5) % 14), y = top + r + 2 + (int)((h >> 11) % (H - top - 2 * r - 4));
+    d.drawCircle(h % W, y, r, mix(water(y), rgb(BLUE), 0.14f));
+  }
+  for (int i = 0; i < 60 * W / 480; i++) {
+    const uint32_t h = hash(i + 7);
+    const int y = top + 3 + (int)((h >> 9) % (H - top - 8)), s = i % 4 ? 1 : 2;
+    d.fillRect(h % W, y, s, s, mix(water(y), rgb(i % 3 ? TEAL : GREEN), 0.55f));
+  }
+  // Weed in the two bottom corners, clear of the line of text between them.
+  for (int i = 0; i < 6; i++) {
+    const int x = i < 3 ? 12 + i * 26 : W - 12 - (i - 3) * 26, h = 16 + (int)(hash(i + 90) % 16);
+    for (int b = -1; b <= 1; b++) {
+      float px = x + b * 4, py = H - 3;
+      for (int k = 1; k <= 4; k++) {
+        const float nx = x + b * (4 + k * 1.5f) + sinf(i + k * 0.7f) * k, ny = H - 3 - h * k / 4.0f;
+        d.drawWideLine((int)px, (int)py, (int)nx, (int)ny, k < 3 ? 2 : 1, mix(deep, rgb(b ? GREEN : TEAL), 0.42f));
+        px = nx; py = ny;
+      }
+    }
+  }
+  d.fillRect(0, H - 3, W, 3, rgb(SILT));
+  // x from the middle of the screen, y down from the top of a 222 high one.
+  struct Still { uint8_t kind; int16_t x, y; float r, ang; };
+  static const Still S[] = {
+    {6, -100, 34, 5, 0.3f}, {5, 104, 34, 6, 0.7f},   {6, 84, 184, 5, 2.6f},  {5, -88, 176, 7, -0.4f},
+    {3, -190, 172, 11, -0.4f}, {4, 176, 175, 14, 3.1f}, {2, 226, 122, 15, 0}, {2, -228, 60, 11, 0},
+    {1, 150, 112, 20, 3.4f}, {0, -156, 112, 22, 2.8f}};
+  for (const Still& s : S) {
+    const int y = s.y * H / 222;
+    const PondPen p(d, W / 2 + s.x, y, s.ang, s.r, water(y));
+    switch (s.kind) {
+      case 0: pondDaphnia(p, 2); break;
+      case 1: pondTardigrade(p, 2); break;
+      case 2: pondVolvox(p, 2); break;
+      case 3: pondParamecium(p, 2, PINK); break;
+      case 4: pondAmoeba(p, 2); break;
+      case 5: pondDiatom(p); break;
+      default: pondBacillus(p, 2); break;
+    }
+  }
+}
+
 inline void pond(lgfx::LovyanGFX& d, const Theme& t, const SpookyFrame& f, float phase, float scroll, bool unread) {
   using namespace pondc;
   const int g = f.ground, W = f.W;

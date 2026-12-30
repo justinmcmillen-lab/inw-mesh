@@ -81,6 +81,11 @@ public:
     void drawInto(lgfx::LovyanGFX& dst) {
         if (!_count) return;
         renderBand();
+        if (_hasPic) {                       // the strip between the status bar and the cards
+            dst.setClipRect(0, 18, dst.width(), BAND_TOP - 18);
+            _pic.pushSprite(&dst, 0, 0);
+            dst.clearClipRect();
+        }
         _fb.pushSprite(&dst, 0, BAND_TOP);
         drawFooter(dst);
         _dirty = false;
@@ -88,11 +93,31 @@ public:
 
     // One line under the cards: the node's own state, live.
     const char* (*footer)() = nullptr;
+    // A theme's picture behind the cards (the whole screen, w by h). False: it has none.
+    bool (*backdrop)(lgfx::LovyanGFX* d, const Theme& t, int w, int h) = nullptr;
 
 private:
+    // The picture is drawn once, when the theme changes, and copied from then on.
+    // Without the memory for it, the background stays plain.
+    void prepareBackdrop() {
+        const int16_t want = backdrop && backdrop(nullptr, *_t, 0, 0) ? _t->scene : -1;
+        if (want == _picFor) return;
+        _picFor = want;
+        _hasPic = false;
+        _pic.deleteSprite();
+        if (want < 0) return;
+        _pic.setPsram(true);
+        _pic.setColorDepth(16);
+        if (!_pic.createSprite(_d->width(), _d->height())) return;
+        _pic.fillScreen(_t->bg);
+        _hasPic = backdrop(&_pic, *_t, _d->width(), _d->height());
+    }
+
     void renderBand() {
         auto& d = _fb;
-        d.fillScreen(_t->bg);
+        prepareBackdrop();
+        if (_hasPic) _pic.pushSprite(&d, 0, -BAND_TOP);
+        else d.fillScreen(_t->bg);
         d.setFont(&fonts::Font2);
         // Far cards first. Painting near to far clips the focused card's border.
         int8_t order[5] = {0}; uint8_t n = 0;
@@ -104,13 +129,17 @@ private:
     }
 
     void pushChrome() {
+        prepareBackdrop();
         _bar.fillScreen(_t->bg);
+        if (_hasPic) _pic.pushSprite(&_bar, 0, 0);
         drawStatusBar(_bar, *_t);
         _bar.pushSprite(_d, 0, 0);
-        _foot.fillScreen(_t->bg);
+        if (_hasPic) _pic.pushSprite(&_foot, 0, -(BAND_TOP + BAND_H));
+        else _foot.fillScreen(_t->bg);
         if (footer) {
             _foot.setFont(&fonts::Font2);
-            _foot.setTextColor(_t->dim, _t->bg);
+            if (_hasPic) _foot.setTextColor(_t->txt);        // see-through, and brighter over the picture
+            else _foot.setTextColor(_t->dim, _t->bg);
             const char* s = footer();
             _foot.drawString(s, (_foot.width() - _foot.textWidth(s)) / 2, 8);
         }
@@ -121,9 +150,14 @@ private:
         if (!footer) return;
         const Theme& t = *_t;
         const int y = BAND_TOP + BAND_H;
-        d.fillRect(0, y, d.width(), d.height() - y, t.bg);
+        if (_hasPic) {
+            d.setClipRect(0, y, d.width(), d.height() - y);
+            _pic.pushSprite(&d, 0, 0);
+            d.clearClipRect();
+        } else d.fillRect(0, y, d.width(), d.height() - y, t.bg);
         d.setFont(&fonts::Font2);
-        d.setTextColor(t.dim, t.bg);
+        if (_hasPic) d.setTextColor(t.txt);
+        else d.setTextColor(t.dim, t.bg);
         const char* s = footer();
         d.drawString(s, (d.width() - d.textWidth(s)) / 2, y + 8);
     }
@@ -188,11 +222,13 @@ private:
         const int cy = BAND_H / 2 - 6;   // band-relative: sprite origin is BAND_TOP
         const int x0 = cx - w / 2, y0 = cy - h / 2;
 
-        frame(d, t, x0, y0, w, h, focus);
+        if (_hasPic && !focus) d.drawRect(x0, y0, w, h, t.greenDim);   // glass: the picture shows through
+        else frame(d, t, x0, y0, w, h, focus);
 
         d.setFont(focus ? &fonts::Font4 : &fonts::Font2);
-        d.setTextColor(focus ? t.green : (near < 1.5f ? t.dim : t.greenDim),
-                       focus ? t.panel : t.bg);
+        if (_hasPic && !focus) d.setTextColor(t.txt);
+        else d.setTextColor(focus ? t.green : (near < 1.5f ? t.dim : t.greenDim),
+                            focus ? t.panel : t.bg);
         d.drawString(it.title, cx - d.textWidth(it.title) / 2, y0 + (focus ? 12 : 10));
         d.setFont(&fonts::Font2);
 
@@ -204,10 +240,12 @@ private:
     }
 
     LGFX*  _d = nullptr;
-    lgfx::LGFX_Sprite _fb, _bar, _foot;
+    lgfx::LGFX_Sprite _fb, _bar, _foot, _pic;
     Theme* _t = nullptr;
     const CarouselItem* _items = nullptr;
     uint8_t _count = 0, _index = 0;
     float   _offset = 0;
+    int16_t _picFor = -1;            // the scene _pic was drawn for, -1 for none
+    bool    _hasPic = false;
     bool    _dirty = true, _full = true, _chrome = false;
 };

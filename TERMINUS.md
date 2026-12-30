@@ -194,7 +194,10 @@ They're kept in three places: NVS (namespace `terminus`), `/terminus.json` in th
   `src/mascot.h`, the entry in `src/themes.h`, quips in `src/quips.cpp`. It's the 7th
   built-in theme, so a theme of your own moves up one number.
 
-The version shows as `1.2.20-t16`.
+- **Pond theme**: the lock scene (t15-pond) and, from t17, the same creatures held still behind
+  the menu's cards (`scenes::pondMenu` in `src/scene_pond.h`, `backdrop` in `src/carousel.h`).
+
+The version shows as `1.2.20-t17`.
 
 ## Build
 
