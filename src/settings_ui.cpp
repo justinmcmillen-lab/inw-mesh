@@ -1050,6 +1050,13 @@ static void systemMenu() {
       const ota::Info info = ota::check();
       if (!info.ok) { nav.toast(info.error, 4000); return; }
       if (!info.newer) { nav.toast((String("up to date (") + FW_VERSION + ")").c_str(), 3000); return; }
+#if TERMINUS_FORK
+      confirm(String("Update to ") + info.version + "?",
+              String(info.notes[0] ? info.notes : "a new version is ready") +
+              ". takes a few minutes. it goes next to this version, which stays in launcher.",
+              [info] { nav.toast(ota::install(info), 6000); });
+      return;
+#endif
       // On a multi-boot setup the update goes over the other firmware: say so, and what to do instead.
       if (ota::replacesOther())
         confirm(String("Replace the other firmware?"),
@@ -1081,23 +1088,27 @@ static void systemMenu() {
       }, 120000));
     });
   }
+#if !TERMINUS_FORK     // the fork looks for updates only when asked
   // Updates go in by themselves once it's idle (ota.h): official releases only here.
   m->toggle("install updates by itself", [] { return ota::autoInstall(); }, [] {
     ota::setAutoInstall(!ota::autoInstall());
     nav.toast(ota::autoInstall() ? "official releases install when it's idle, on wi-fi" : "it will ask before updating", 3000);
   });
+#endif
   // Crashes and errors go to the developer (bugreport.h): no messages, names or places.
   m->toggle("send problem reports", [] { return report::enabled(); }, [] {
     report::setEnabled(!report::enabled());
     nav.toast(report::enabled() ? "crashes and errors go to the developer - no messages, names or places"
                                 : "problem reports off", 3500);
   });
+#if !TERMINUS_FORK
   m->toggle("check on start (wi-fi)", [] { return ui_settings.autoUpdateCheck; },
             [] { ui_settings.autoUpdateCheck = !ui_settings.autoUpdateCheck; markUiDirty(); });
   m->toggle("beta updates (every build)", [] { return ui_settings.betaUpdates; }, [] {
     ui_settings.betaUpdates = !ui_settings.betaUpdates; markUiDirty();
     nav.toast(ui_settings.betaUpdates ? "beta: you get builds before release" : "stable releases only", 3000);
   });
+#endif
   m->header("device");
   m->action("usb flash mode (for the web installer)", [] {
     confirm("Enter USB flash mode?", "the screen goes dark until you install from the website or power-cycle.",

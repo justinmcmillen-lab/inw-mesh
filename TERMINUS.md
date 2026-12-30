@@ -108,6 +108,22 @@ A message that is just `.` does the same as `where`. From Terminus's radio (the 
 page) the position goes to the map, as before. As a text over Wi-Fi from one of the owner's devices,
 the map gets it and the chat an answer: position and battery. One to *everyone* isn't answered.
 
+### Updates from the pager (t16)
+
+Settings > System > **check for updates**, on Wi-Fi. It looks at this repo's GitHub release `pager`,
+says what's new and asks first; nothing installs by itself. The file must be signed with the fork's
+own key (`RELEASE_KEY` in `src/ota.cpp`), and its hash is checked before the pager switches over.
+
+It goes into **another Launcher slot that already holds Squatch**, never over the running one,
+Launcher or other firmware, so install the padded `-full.bin` twice from Launcher once. The two then
+take turns, and the older version stays in Launcher's list (under the name it was installed with).
+The data store isn't touched: contacts, messages and Wi-Fi stay. A cut-short download leaves the
+running version as it was.
+
+To publish: raise `FW_VERSION` (`-t<number>`, at most 15 characters in all), build, then
+`sh tools/publish_pager.sh "what's new"`. The private key is only on the owner's iMac.
+Test for the version order: `tools/test_ota_version.cpp`.
+
 ### Voice notes from the pager (t14)
 
 In a device's chat, push the roller with nothing typed: it records at once. Push again to send,
@@ -165,8 +181,8 @@ They're kept in three places: NVS (namespace `terminus`), `/terminus.json` in th
 
 - **Problem reports and the daily check-in** to squatchmesh.com are off and can't be
   turned on. *Send log to the developer* is gone from Tools.
-- **Automatic updates** are off. Upstream's releases would replace this build. Settings >
-  System > check for updates still works if you want upstream back.
+- **Upstream's updates** are off: their releases would replace this build, and are refused.
+  The fork has its own, only when asked (see *Updates from the pager*).
 
 - **Panhandle theme** (t7): western Nebraska at dusk. The lock scene changes place each
   time the screen comes on: Chimney Rock at sunset, Scotts Bluff with wagons on the Oregon
@@ -178,7 +194,7 @@ They're kept in three places: NVS (namespace `terminus`), `/terminus.json` in th
   `src/mascot.h`, the entry in `src/themes.h`, quips in `src/quips.cpp`. It's the 7th
   built-in theme, so a theme of your own moves up one number.
 
-The version shows as `1.2.20-t10`.
+The version shows as `1.2.20-t16`.
 
 ## Build
 

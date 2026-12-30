@@ -7,6 +7,10 @@
 #include <esp_partition.h>
 #include <esp_heap_caps.h>
 #include <mbedtls/sha256.h>
+#include "ota_version.h"
+#if TERMINUS_FORK
+#include <esp_image_format.h>
+#endif
 #include <ed_25519.h>
 #include "app.h"
 #include "netwifi.h"
@@ -28,13 +32,24 @@ namespace ota {
 #ifndef OTA_SUBDIR
 #define OTA_SUBDIR ""
 #endif
+#if TERMINUS_FORK
+// The fork's own builds: the files of one GitHub release, whose tag stays the same.
+static const char* SITE = "https://github.com/justinmcmillen-lab/inw-mesh/releases/download/pager/";
+#else
 static const char* SITE = "https://bambam1121.github.io/inw-mesh/firmware/" OTA_SUBDIR;
+#endif
 
 // Public half of the release signing key. Releases signed with anything else
 // are refused.
 static const uint8_t RELEASE_KEY[32] = {
+#if TERMINUS_FORK
+  // the fork's own key; upstream's releases are refused
+  0xf4, 0xf9, 0xcc, 0xd0, 0x0e, 0x4b, 0xab, 0x1c, 0xea, 0x38, 0x6c, 0x0a, 0x70, 0x64, 0x7d, 0xbe,
+  0xeb, 0x31, 0x60, 0x92, 0x45, 0x7a, 0xc7, 0xd4, 0x8e, 0x49, 0x0a, 0x0d, 0x2f, 0xb4, 0x26, 0xf8,
+#else
   0x76, 0x91, 0xb2, 0x81, 0x6f, 0xbb, 0x12, 0x76, 0xdc, 0xd0, 0x4a, 0x63, 0x26, 0xa6, 0xbc, 0xb5,
   0x47, 0xb2, 0xec, 0xe6, 0xa6, 0x00, 0x56, 0xa2, 0xb7, 0x8f, 0x97, 0x29, 0xef, 0xb4, 0x9b, 0x12,
+#endif
 };
 
 static uint8_t s_sha[32];                // from the last good check
@@ -42,7 +57,65 @@ static uint8_t s_sha[32];                // from the last good check
 static uint8_t s_sig[64];
 #endif
 
+#if TERMINUS_FORK
+// ---- homelab fork: which slot an update goes into --------------------------------------------------
+// Launcher gives every installed app a slot of its own, sized to that app. An update goes only into
+// another slot that holds this firmware too, or one whose app can't start anyway (an update that was
+// cut short). The one running, Launcher and other firmware are never written to.
+// Only the app itself is searched (len): what an earlier app left behind it in the slot says nothing.
+static bool isSquatch(const esp_partition_t* p, uint32_t len) {
+  static const char* const MARKS[] = {"[INW] boot", "squatchmesh.com"};
+  const size_t ML = 16, CHUNK = 4096;
+  uint8_t* buf = (uint8_t*)malloc(CHUNK + ML);
+  if (!buf) return false;
+  bool ours = false;
+  size_t carry = 0;
+  for (size_t off = 0; off < len && !ours; off += CHUNK) {
+    const size_t n = min(CHUNK, (size_t)(len - off));
+    if (esp_partition_read(p, off, buf + carry, n) != ESP_OK) break;
+    const size_t have = carry + n;
+    for (const char* m : MARKS) {
+      const size_t l = strlen(m);
+      for (size_t i = 0; i + l <= have && !ours; i++)
+        if (buf[i] == (uint8_t)m[0] && !memcmp(buf + i, m, l)) ours = true;
+    }
+    carry = min(ML - 1, have);
+    memmove(buf, buf + have - carry, carry);
+  }
+  free(buf);
+  return ours;
+}
+
+// The length of the app in a slot, 0 if there is none that can start.
+static uint32_t appLength(const esp_partition_t* p) {
+  const esp_partition_pos_t pos = {p->address, p->size};
+  esp_image_metadata_t meta;
+  memset(&meta, 0, sizeof(meta));
+  return esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, &meta) == ESP_OK ? min(meta.image_len, p->size) : 0;
+}
+
+// The slot for an update of this many bytes, or null and why not.
+static const esp_partition_t* slotFor(uint32_t size, const char** why) {
+  const esp_partition_t* run = esp_ota_get_running_partition();
+  const esp_partition_t* found = nullptr;
+  bool small = false;
+  for (int s = ESP_PARTITION_SUBTYPE_APP_OTA_0; s < ESP_PARTITION_SUBTYPE_APP_OTA_MAX && !found; s++) {
+    const esp_partition_t* p = esp_partition_find_first(ESP_PARTITION_TYPE_APP, (esp_partition_subtype_t)s, nullptr);
+    if (!p || !run || p->address == run->address) continue;
+    const uint32_t len = appLength(p);
+    if (len && !isSquatch(p, len)) continue;             // someone else's
+    if (p->size < size) { small = true; continue; }
+    found = p;
+  }
+  if (!found && why) *why = small ? "the other squatch slot is too small" : "needs a second squatch in launcher";
+  return found;
+}
+#endif
+
 bool supported() {
+#if TERMINUS_FORK
+  return true;                           // whether there is a slot for it is looked at when installing
+#endif
   const esp_partition_t* next = esp_ota_get_next_update_partition(nullptr);
   return next && next != esp_ota_get_running_partition();
 }
@@ -85,21 +158,6 @@ bool replacesOther() {
   return known;
 }
 
-// "1.2.10" > "1.2.9", and a release comes after its betas:
-// "1.2.2" > "1.2.2-beta2" > "1.2.2-beta1". Pager versions have no suffix.
-static void parseVersion(const char* s, int v[4]) {
-  sscanf(s, "%d.%d.%d", &v[0], &v[1], &v[2]);
-  const char* b = strstr(s, "-beta");
-  v[3] = b ? atoi(b + 5) : 1000000;
-}
-static bool isNewer(const char* remote, const char* local) {
-  int r[4] = {0}, l[4] = {0};
-  parseVersion(remote, r);
-  parseVersion(local, l);
-  for (int i = 0; i < 4; i++) if (r[i] != l[i]) return r[i] > l[i];
-  return false;
-}
-
 static bool fromHex(const char* s, uint8_t* out, size_t n) {
   if (!s || strlen(s) != n * 2) return false;
   for (size_t i = 0; i < n; i++) {
@@ -114,11 +172,17 @@ Info check() { return check(ui_settings.betaUpdates); }
 
 Info check(bool beta) {
   Info info;
+#if TERMINUS_FORK
+  beta = false;                          // one channel
+#endif
   if (!wifi::connected()) { strlcpy(info.error, "connect to wi-fi first", sizeof(info.error)); return info; }
   TlsClient tls;
   tls.setInsecure();                     // authenticity comes from the signature, not TLS
   HTTPClient http;
   http.setTimeout(8000);
+#if TERMINUS_FORK
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);   // GitHub sends release files from another host
+#endif
   info.beta = beta;
   String url = String(SITE) + (info.beta ? "ota-beta.json" : "ota.json");
   if (!http.begin(tls, url)) { strlcpy(info.error, "couldn't reach the update site", sizeof(info.error)); return info; }
@@ -204,7 +268,7 @@ Info check(bool beta) {
   }
 #endif
   info.ok = true;
-  info.newer = isNewer(info.version, FW_VERSION);
+  info.newer = otaver::newer(info.version, FW_VERSION);
   return info;
 }
 
@@ -216,12 +280,28 @@ const char* install(const Info& info) {
   tls.setInsecure();
   HTTPClient http;
   http.setTimeout(15000);
-  if (!http.begin(tls, String(SITE) + (info.beta ? "firmware-beta.bin" : "firmware.bin"))) return "couldn't reach the update site";
+#if TERMINUS_FORK
+  const char* why = "no slot for the update";
+  const esp_partition_t* slot = slotFor(info.size, &why);
+  if (!slot) { logs.add(LOG_WARN, "ota: %s (%u kB)", why, (unsigned)(info.size / 1024)); return why; }
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  // Named by version, so a release being replaced never pairs one version's text with another's file.
+  const String file = String("squatch-pager-") + info.version + ".bin";
+#else
+  const String file = info.beta ? "firmware-beta.bin" : "firmware.bin";
+#endif
+  if (!http.begin(tls, String(SITE) + file)) return "couldn't reach the update site";
   const int code = http.GET();
   if (code != 200) { http.end(); snprintf(msg, sizeof(msg), "download failed (%d)", code); return msg; }
   const int len = http.getSize();
   if (len != (int)info.size) { http.end(); return "download size doesn't match"; }
+#if TERMINUS_FORK
+  esp_ota_handle_t ota = 0;
+  if (esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, &ota) != ESP_OK) { http.end(); return "couldn't open the other slot"; }
+  logs.add(LOG_INFO, "ota: %s goes into slot %s", info.version, slot->label);
+#else
   if (!Update.begin(len, U_FLASH)) { http.end(); return "not enough room for the update"; }
+#endif
 
   char title[40];
   snprintf(title, sizeof(title), "updating to %s", info.version);
@@ -244,7 +324,11 @@ const char* install(const Info& info) {
     if (n <= 0) continue;
     lastData = millis();
     mbedtls_sha256_update(&sha, buf, n);
+#if TERMINUS_FORK
+    if (esp_ota_write(ota, buf, n) != ESP_OK) { ok = false; break; }
+#else
     if (Update.write(buf, n) != (size_t)n) { ok = false; break; }
+#endif
     got += n;
     inwProgress(title, got, len);
   }
@@ -253,13 +337,24 @@ const char* install(const Info& info) {
   mbedtls_sha256_finish(&sha, digest);
   mbedtls_sha256_free(&sha);
   inwProgress(nullptr, 0, 0);
-  if (!ok || got != len) { Update.abort(); return "download interrupted, nothing changed"; }
+#if TERMINUS_FORK
+  auto abandon = [&] { esp_ota_abort(ota); };
+#else
+  auto abandon = [] { Update.abort(); };
+#endif
+  if (!ok || got != len) { abandon(); return "download interrupted, nothing changed"; }
   if (memcmp(digest, s_sha, 32) != 0) {
-    Update.abort();
+    abandon();
     logs.add(LOG_WARN, "ota: hash mismatch on %s, discarded", info.version);
     return "download was corrupted, nothing changed";
   }
+#if TERMINUS_FORK
+  esp_err_t e = esp_ota_end(ota);                          // checks the whole image once more
+  if (e == ESP_OK) e = esp_ota_set_boot_partition(slot);   // what Launcher does to start an app
+  if (e != ESP_OK) { snprintf(msg, sizeof(msg), "couldn't finish: %s", esp_err_to_name(e)); return msg; }
+#else
   if (!Update.end(true)) { snprintf(msg, sizeof(msg), "couldn't finish: %s", Update.errorString()); return msg; }
+#endif
   logs.add(LOG_INFO, "ota: installed %s, rebooting", info.version);
   nav.busy("updated - restarting");
   delay(1200);
@@ -334,7 +429,7 @@ static bool canAsk() {
 // every 6 hours where updates install by themselves.
 void tick() {
 #if TERMINUS_FORK
-  return;         // homelab fork: upstream releases would replace this build; update from Launcher
+  return;         // homelab fork: upstream releases would replace this build; only when asked: Settings > System
 #endif
   static bool checked = false, pending = false, asking = false;
   static uint32_t connectedAt = 0, lastCheck = 0;

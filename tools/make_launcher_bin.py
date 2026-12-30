@@ -22,6 +22,10 @@ Layout (offsets inside this file = flash offsets, as Launcher reads them):
   0x10000   app
   0x3D0000  marker (the start of the "squatch" partition), file ends after 4 kB
 
+The app is padded to its whole 3.75 MB space (homelab fork): Launcher makes an app's slot
+only as big as the app, and a later update from the pager itself needs room to grow there.
+The padding is a segment with load address 0, which the bootloader skips.
+
 usage: python tools/make_launcher_bin.py <build dir> <out-full.bin>
 """
 import hashlib
@@ -53,12 +57,34 @@ def table():
     return (body + md5).ljust(0xC00, b"\xff")
 
 
+def pad(app, size):
+    """The same app image, grown to exactly `size` bytes with a padding segment."""
+    assert app[0] == 0xE9 and app[23] == 1 and size % 16 == 0, "not an app image with a hash"
+    cur = 24
+    for _ in range(app[1]):
+        cur += 8 + struct.unpack("<I", app[cur + 4:cur + 8])[0]
+    assert len(app) == (cur + 16) // 16 * 16 + 32, "unexpected image layout"
+    assert app[1] < 16, "no segment left for padding"
+    checksum = app[(cur + 16) // 16 * 16 - 1]
+    n = (size - 32 - 16) - cur - 8                       # ends 16 before the hash; the checksum is the last of those
+    if n < 4:
+        return app
+    n &= ~3
+    out = bytearray(app[:cur]) + struct.pack("<II", 0, n) + b"\xff" * n      # an even count of ff: checksum unchanged
+    out[1] += 1
+    out += b"\0" * ((len(out) + 16) // 16 * 16 - 1 - len(out)) + bytes([checksum])
+    out += hashlib.sha256(out).digest()
+    assert len(out) == size, (len(out), size)
+    return bytes(out)
+
+
 def main():
     build, out = sys.argv[1], sys.argv[2]
     boot = open(build + "/bootloader.bin", "rb").read()
     app = open(build + "/firmware.bin", "rb").read()
     if len(app) > APP_SIZE:
         sys.exit(f"app is {len(app):#x} bytes, more than the {APP_SIZE:#x} slot")
+    app = pad(app, APP_SIZE)
     img = bytearray(b"\xff" * (DATA_OFF + 0x1000))
     img[0:len(boot)] = boot
     img[0x8000:0x8000 + 0xC00] = table()
