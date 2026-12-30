@@ -50,7 +50,7 @@ namespace wifi { inline bool connected() { return g_wifi; } }
 struct Dim { bool dark = false; void wake() { dark = false; } bool asleep() { return dark; } }; extern Dim dimmer;
 enum : uint8_t { NM_DEFAULT = 0, NM_ALL, NM_MENTIONS, NM_SILENT, NM_MUTED }; extern uint8_t g_mode; inline uint8_t notifyMode(const ConvKey&) { return g_mode; }
 extern std::vector<std::string> g_alerts, g_toasts;
-using std::min; using std::max;
+using std::min; using std::max; inline int constrain(int v, int a, int b) { return v < a ? a : v > b ? b : v; }
 enum { MALLOC_CAP_SPIRAM, MALLOC_CAP_8BIT }; inline void* heap_caps_malloc(size_t n, int) { return malloc(n); }
 enum { LOG_INFO, LOG_WARN }; struct Logs { template <class... A> void add(A...) {} }; extern Logs logs;
 struct Node { const char* name() { return "squatch"; } }; extern Node* g_node;
@@ -88,7 +88,9 @@ static std::vector<TM> T; static uint64_t T_next = 1798510000000000001ULL; stati
 static bool T_lose = false, T_swallow = false, T_full = false; static int T_code = 0, T_gets = 0, T_sends = 0;
 struct Q { uint8_t w; std::string to, text, extra; };
 static std::string T_note, T_noteTo; static std::vector<uint64_t> T_played; static int T_notes = 0; static std::vector<Q> T_q;
-namespace terminus { bool linked() { return true; }
+static std::vector<std::string> g_asked;
+namespace terminus { void onDeviceText(const ConvKey& k, const char* t) { if (k == wifitexts::key("imac")) g_asked.push_back(t); }
+  bool linked() { return true; }
   bool askText(uint8_t w, const char* to, const char* text, const char* extra) { if (T_full) return false; T_q.push_back({w, to, text, extra}); return true; }
   bool sendVoice(const char* to, uint8_t* wav, size_t len) { if (T_full) return false; T_note.assign((char*)wav, len); T_noteTo = to; free(wav); T_q.push_back({wifitexts::VOICE, to, "", ""}); return true; } }
 static uint64_t put(const char* from, const char* to, const std::string& text, const char* cid = "") { for (auto& m : T) if (*cid && m.cid == cid) return m.id; T.push_back({T_next += 1000000007ULL, from, to, text, cid}); return T.back().id; }
@@ -172,6 +174,10 @@ int main() {
   g_wifi = false; voicerec::record(PH); run(1500); nav.st.back()->press(); run(5000); a = history.v.back().id; T_(outs() == 1); history.setStatus(a, ST_FAILED); g_wifi = true; run(30000); T_(outs() == 1);
   history.setStatus(a, ST_SENDING); wifitexts::send(a); run(10000); T_(history.find(a)->status == ST_SENT && outs() == 0);
   history.setStatus(a, ST_SENDING); n = T_sends; wifitexts::send(a); run(10000); T_(history.find(a)->status == ST_FAILED && T_sends == (int)n && g_toasts.back() == "that recording is gone from the sd card");
+  // the push's click is held to the level of the voice; a "." to the pager is passed on, one to everyone isn't
+  voicerec::record(PH); run(2000); jingle.loud = 30000; run(200); nav.st.back()->press(); jingle.loud = 3000; run(5000);
+  { int top = 0; auto* p = (const int16_t*)(T_note.data() + voice::HEAD); for (size_t i = 0; i < (T_note.size() - voice::HEAD) / 2; i++) top = max(top, abs((int)p[i])); T_(top == 3000 && T_note.size() > 60000); }
+  g_asked.clear(); put("imac", "all", "."); put("imac", "pager", "."); run(25000); T_(g_asked.size() == 1 && g_asked[0] == ".");
   // screen off: a minute
   dimmer.dark = true; run(60000); int g = T_gets; run(300000); T_(T_gets - g >= 4 && T_gets - g <= 6); dimmer.dark = false;
   // Terminus has no texts for the pager (an older one): asked rarely

@@ -61,9 +61,14 @@ static void stopped() {
   if (!s_send) { drop(nullptr); return; }
   if (jingle.takeFailure() || !n) { drop("the microphone didn't start"); return; }
   if (n < SHORTEST) { drop("too short: nothing sent"); return; }
-  const int16_t* pcm = (const int16_t*)(s_buf + voice::HEAD);
-  int peak = 0;
-  for (size_t i = 0; i < n; i++) peak = max(peak, abs((int)pcm[i]));
+  int16_t* pcm = (int16_t*)(s_buf + voice::HEAD);
+  // The push that ended it clicks, louder than any voice, and Terminus sets the volume by the
+  // loudest sound: the end gets no louder than the rest.
+  const size_t end = n - min(n / 2, (size_t)voice::RATE * 2 / 5);
+  int peak = 0, last = 0;
+  for (size_t i = 0; i < end; i++) peak = max(peak, abs((int)pcm[i]));
+  for (size_t i = end; i < n; i++) last = max(last, abs((int)pcm[i]));
+  if (last > peak) for (size_t i = end; i < n; i++) pcm[i] = (int16_t)constrain((int)pcm[i], -peak, peak);
   logs.add(LOG_INFO, "voice note: %u ms, peak %d", (unsigned)(n * 1000 / voice::RATE), peak);
   if (peak < SILENT) { drop("the microphone heard nothing"); return; }
   voice::header(s_buf, n);

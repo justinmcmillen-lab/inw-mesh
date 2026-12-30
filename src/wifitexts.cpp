@@ -303,6 +303,7 @@ static void got(JsonDocument& d) {
     const String who = nice(from);
     const uint32_t local = keep(k, who.c_str(), body, o["t"] | (uint32_t)0);
     link(local, id, false);
+    if (!all) terminus::onDeviceText(k, body);      // "." asks where we are
     changed = true;
     if (app::chatOpen(k)) { history.markRead(k); continue; }
     const uint8_t mode = notifyMode(k);

@@ -102,6 +102,12 @@ minute. Up to 150 characters each way out; longer ones coming in are split.
 Code: `src/wifitexts.*` (test: `sh tools/test_wifitexts.sh`). API: `GET /pager/texts?after=<id>`,
 `POST /pager/texts`, `POST /pager/texts/read`.
 
+### `.` asks where it is (t15)
+
+A message that is just `.` does the same as `where`. From Terminus's radio (the Mac widget, the web
+page) the position goes to the map, as before. As a text over Wi-Fi from one of the owner's devices,
+the map gets it and the chat an answer: position and battery. One to *everyone* isn't answered.
+
 ### Voice notes from the pager (t14)
 
 In a device's chat, push the roller with nothing typed: it records at once. Push again to send,

@@ -120,7 +120,7 @@ private:
     if (p->_codec->startRecord()) {
       int16_t buf[256];
       const uint32_t t0 = millis();
-      while (millis() - t0 < 200) p->_codec->read(buf, 256);      // powering up thumps
+      while (millis() - t0 < 450) p->_codec->read(buf, 256);      // powering up thumps
       uint8_t none = 0;
       while (p->_pcmPos < p->_pcmLen && !p->_pcmStop && none < 5) {
         const size_t got = p->_codec->read(buf, min((size_t)256, p->_pcmLen - p->_pcmPos));

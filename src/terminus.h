@@ -17,6 +17,7 @@
 //     terminus show
 #pragma once
 #include <Arduino.h>
+#include "history.h"
 
 namespace terminus {
   void tick();                     // from loop: picks up finished requests
@@ -25,6 +26,8 @@ namespace terminus {
 
   // From node.cpp, for each new DM: "where" from Terminus itself is answered with our position.
   void onDM(const uint8_t* pub, const char* text);
+  // The same over Wi-Fi, from wifitexts.cpp: the map gets it, and that device's chat an answer.
+  void onDeviceText(const ConvKey& from, const char* text);
 
   // For voicenotes.cpp, which shares this link, its token and its settings file.
   bool linked();                                   // there is a token

@@ -406,12 +406,33 @@ void onDM(const uint8_t* pub, const char* text) {
   s_askNext = millis() + 4000;                    // our ack for the question goes first
 }
 
+static ConvKey s_askChat;                         // a device's chat to answer in; type 0: Terminus asked, by radio
+
+void onDeviceText(const ConvKey& from, const char* text) {
+  if (!isWhere(text) || s_askAt) return;
+  s_askChat = from;
+  s_askAt = s_askNext = millis() | 1;
+}
+
+static void answerInChat(const char* line) {
+  const uint32_t id = history.add(s_askChat, HF_OUT, ST_SENDING, g_node->name(), line, app::now());
+  s_askChat = ConvKey();
+  s_askAt = 0;
+  wifitexts::send(id);
+}
+
 static void askTick() {
   if (!s_askAt || !g_node || (int32_t)(millis() - s_askNext) < 0) return;
   s_askNext = millis() + 5000;
   const bool giveUp = millis() - s_askAt > 120000UL;
   if (havePosition()) {
     sendPosition(true);
+    if (s_askChat.type) {
+      char at[80];
+      snprintf(at, sizeof(at), "%.5f,%.5f  battery %u%%", gps.fix().lat, gps.fix().lon, app::batteryPct());
+      answerInChat(at);
+      return;
+    }
     if (s_posLast != "lora busy" || giveUp) s_askAt = 0;
     return;
   }
@@ -423,6 +444,7 @@ static void askTick() {
     snprintf(line, sizeof(line), "no gps fix now, battery %u%%. last fix %lu min ago: %.5f,%.5f", app::batteryPct(),
              (unsigned long)((millis() - f.updatedAt) / 60000UL), f.lat, f.lon);
   else snprintf(line, sizeof(line), "no gps fix yet, battery %u%%", app::batteryPct());
+  if (s_askChat.type) { answerInChat(line); return; }
   ContactInfo c;
   if (!(findRadio(c) || addRadioFromKey(c)) || g_node->sendDM(c.id.pub_key, line, 0) || millis() - s_askAt > 180000UL) s_askAt = 0;
 }
