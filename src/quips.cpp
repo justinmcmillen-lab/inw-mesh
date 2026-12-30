@@ -219,7 +219,28 @@ static const char* const THEMED[][N_THEMED] = {
     "Fence line to fence line, the mesh reaches.",
     "Highest point in Nebraska? Great spot for a repeater.",
     "Hold onto your hat. It's windy out here.",
-    "Happy trails, partner." }
+    "Happy trails, partner." },
+  // Pond
+  { "One drop of water. Whole neighborhood.",
+    "The tardigrade says hi. Eventually.",
+    "Tardigrades survive space. Your battery won't. Charge up.",
+    "Amoeba's changing shape. Signal isn't.",
+    "Volvox: a mesh network since forever.",
+    "Every cell in range, every cell a node.",
+    "The water flea heard you. It's twitching.",
+    "Paramecium has thousands of oars and no map.",
+    "Diatoms: glass houses, good antennas.",
+    "Small world. Smaller packets.",
+    "Drift now, reply later.",
+    "Ripples travel. So do packets.",
+    "Under the microscope, everyone's busy.",
+    "E. coli swims in the dark too.",
+    "Rotifer spins its wheels. The mesh doesn't.",
+    "Two hops across the pond.",
+    "Still water, strong signal.",
+    "Snorkel up. Antenna up.",
+    "No lily pads were harmed in relaying this.",
+    "Life finds a way. So does the mesh." }
 };
 static constexpr int N_GENERAL = sizeof(GENERAL) / sizeof(GENERAL[0]);
 static constexpr int N_MORE = sizeof(MORE) / sizeof(MORE[0]);
@@ -295,7 +316,7 @@ const char* quipNext() {
     k -= N_MORE;
     if (k < N_THEMED) {
       const uint8_t s = nav.theme().style;
-      return THEMED[nav.theme().scene == SCENE_HALLOWEEN ? 4 : nav.theme().scene == SCENE_SQUATCHMAS ? 5 : nav.theme().scene == SCENE_PANHANDLE ? 6 : s < 4 ? s : 0][k];
+      return THEMED[nav.theme().scene == SCENE_HALLOWEEN ? 4 : nav.theme().scene == SCENE_SQUATCHMAS ? 5 : nav.theme().scene == SCENE_PANHANDLE ? 6 : nav.theme().scene == SCENE_POND ? 7 : s < 4 ? s : 0][k];
     }
     if (liveLine(k - N_THEMED, line, sizeof(line))) return line;
   }

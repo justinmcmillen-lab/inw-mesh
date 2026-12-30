@@ -89,6 +89,14 @@ namespace tunes {
   static const ToneStep PAN_MEN[]  = {{392, 110}, {784, 140}, {0, 30}, {392, 110}, {784, 140}, {0, 30}, {659, 120}, {523, 320}};
   static const ToneStep PAN_CHG[]  = {{262, 90}, {330, 90}, {392, 90}, {523, 260}};
 
+  // Pond: water. Start-up is bubbles rising; a message is two drops; a direct message a
+  // drop and its ripples; a mention a run of bubbles; the charger one long rise.
+  static const ToneStep PON_BOOT[] = {{262, 130, 330}, {0, 60}, {330, 130, 415}, {0, 60}, {392, 130, 494}, {0, 60}, {523, 420, 659}};
+  static const ToneStep PON_MSG[]  = {{880, 90, 587}, {0, 80}, {1047, 200, 698}};
+  static const ToneStep PON_DM[]   = {{1175, 110, 698}, {0, 70}, {784, 150}, {0, 40}, {659, 150}, {0, 40}, {523, 300}};
+  static const ToneStep PON_MEN[]  = {{392, 90, 523}, {0, 40}, {494, 90, 659}, {0, 40}, {587, 90, 784}, {0, 40}, {784, 280, 1047}};
+  static const ToneStep PON_CHG[]  = {{262, 420, 784}, {0, 40}, {1047, 160}};
+
   #define J(name, steps, wave, bell) static const Jingle name = {#name, steps, sizeof(steps) / sizeof(steps[0]), wave, bell}
   J(INW_BOOT_J, INW_BOOT, WAVE_SINE, false);
   J(INW_MSG_J,  INW_MSG,  WAVE_SINE, false);
@@ -125,6 +133,11 @@ namespace tunes {
   J(PAN_DM_J,   PAN_DM,   WAVE_SINE, false);
   J(PAN_MEN_J,  PAN_MEN,  WAVE_TRIANGLE, false);
   J(PAN_CHG_J,  PAN_CHG,  WAVE_SQUARE, false);
+  J(PON_BOOT_J, PON_BOOT, WAVE_SINE, true);
+  J(PON_MSG_J,  PON_MSG,  WAVE_SINE, true);
+  J(PON_DM_J,   PON_DM,   WAVE_SINE, true);
+  J(PON_MEN_J,  PON_MEN,  WAVE_SINE, true);
+  J(PON_CHG_J,  PON_CHG,  WAVE_SINE, true);
   #undef J
 }
 
@@ -201,5 +214,15 @@ static const ThemeSpec THEMES[] = {
     {{47, 0x80 | 8, 47, 0x80 | 25, 47, 0x80 | 8, 47}, 7},
     {{14, 0x80 | 12, 47, 0x80 | 8, 47, 0x80 | 8, 14}, 7},
     7, 0x40, &tunes::PAN_CHG_J, SCENE_PANHANDLE },
+  // Pond: Pond Sim's creatures in dark water (scene_pond.h), the Squatch look's cards and
+  // screen changes. Teal accent, amber for what's unread.
+  { "Pond", "a drop of pond water: tardigrade, volvox, water flea",
+    { 0x030a0c, 0x0b1f24, 0x1d4348, 0x3fd0b0, 0x2f7f74, 0xece7d6, 0x86a39b, 0xe8a13c,
+      0xff5a6a, 0xffffff, 0x0d262b, 0x14483f, 0x58a6ff, 0x12333a, 0x3a2a10 },
+    STYLE_INW, &tunes::PON_BOOT_J, &tunes::PON_MSG_J, &tunes::PON_DM_J, &tunes::PON_MEN_J,
+    {{14, 0x80 | 22, 14, 0x80 | 22, 14}, 5},
+    {{14, 0x80 | 22, 14, 0x80 | 22, 14}, 5},
+    {{14, 0x80 | 12, 14, 0x80 | 12, 14, 0x80 | 12, 14}, 7},
+    7, 0x40, &tunes::PON_CHG_J, SCENE_POND },
 };
 static constexpr uint8_t THEME_COUNT = sizeof(THEMES) / sizeof(THEMES[0]);

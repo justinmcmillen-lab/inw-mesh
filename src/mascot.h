@@ -679,6 +679,19 @@ inline void drawSasquatch(lgfx::LovyanGFX& d, const Theme& t, int x, int groundY
         d.fillRect((int)(hx - Sf(8)), (int)(by - Sf(3)), S(18), max(2, S(2.4f)), hatBand);
     }
 
+    if (t.scene == SCENE_POND) {
+        // A dive mask over his eye and a snorkel up behind it.
+        const uint16_t rim = rgb(0xe8a13c), strap = rgb(0x24433f), tube = rgb(0xff7a4a);
+        d.drawWideLine((int)(hx - Sf(9)), (int)(hy - Sf(1)), (int)(hx + Sf(3)), (int)(hy - Sf(1)), Sf(2.4f), strap);
+        d.drawWideLine((int)(hx - Sf(4)), (int)(hy + Sf(5)), (int)(hx - Sf(5)), (int)(hy - Sf(18)), Sf(3), tube);
+        d.drawWideLine((int)(hx - Sf(4)), (int)(hy + Sf(5)), (int)(hx + Sf(6)), (int)(hy + Sf(7)), Sf(2.4f), tube);
+        d.fillRoundRect(ex - S(6), ey - S(5), S(12), S(10), max(1, S(3)), rim);
+        d.fillRoundRect(ex - S(4), ey - S(3), max(2, S(9)), max(2, S(7)), max(1, S(2)), rgb(0x0e3b42));
+        if (pose.blink) d.drawFastHLine(ex - er, ey, 2 * er + 1, eyeColor);
+        else d.fillCircle(ex, ey, er, eyeColor);
+        d.drawPixel(ex + S(3), ey - S(2), 0xFFFF);
+    }
+
     // Near arm last: it swings across the body.
     arm(armNear, pose.wave, pose.armsUp, true, ghost ? sheet : nearC);
 
