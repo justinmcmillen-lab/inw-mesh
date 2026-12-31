@@ -240,7 +240,28 @@ static const char* const THEMED[][N_THEMED] = {
     "Still water, strong signal.",
     "Snorkel up. Antenna up.",
     "No lily pads were harmed in relaying this.",
-    "Life finds a way. So does the mesh." }
+    "Life finds a way. So does the mesh." },
+  // Matrix
+  { "Wake up, Squatch. The mesh has you.",
+    "Follow the white rabbit. I'll track it.",
+    "There is no signal bar.",
+    "Red pill, blue pill, spare battery.",
+    "I know mesh networking.",
+    "sudo make me a sandwich.",
+    "Access granted. Snacks located.",
+    "I'm in. The woods, I mean.",
+    "Hacking the mainframe. It's a tree.",
+    "They can't trace what has no tower.",
+    "Encrypted, hooded and hairy.",
+    "My password is thirty-two pine cones.",
+    "Blurry photos are just encryption.",
+    "404: Bigfoot not found.",
+    "Deja vu? Just a repeated packet.",
+    "Dodging bullets. And tourists.",
+    "Ping me. I'll pong eventually.",
+    "Free your mind. Then your channel.",
+    "All I see is nodes, hops, squirrels.",
+    "No servers were harmed in this hop." }
 };
 static constexpr int N_GENERAL = sizeof(GENERAL) / sizeof(GENERAL[0]);
 static constexpr int N_MORE = sizeof(MORE) / sizeof(MORE[0]);
@@ -316,7 +337,7 @@ const char* quipNext() {
     k -= N_MORE;
     if (k < N_THEMED) {
       const uint8_t s = nav.theme().style;
-      return THEMED[nav.theme().scene == SCENE_HALLOWEEN ? 4 : nav.theme().scene == SCENE_SQUATCHMAS ? 5 : nav.theme().scene == SCENE_PANHANDLE ? 6 : nav.theme().scene == SCENE_POND ? 7 : s < 4 ? s : 0][k];
+      return THEMED[nav.theme().scene == SCENE_HALLOWEEN ? 4 : nav.theme().scene == SCENE_SQUATCHMAS ? 5 : nav.theme().scene == SCENE_PANHANDLE ? 6 : nav.theme().scene == SCENE_POND ? 7 : nav.theme().scene == SCENE_MATRIX ? 8 : s < 4 ? s : 0][k];
     }
     if (liveLine(k - N_THEMED, line, sizeof(line))) return line;
   }

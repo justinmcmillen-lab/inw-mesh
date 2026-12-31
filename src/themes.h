@@ -97,6 +97,13 @@ namespace tunes {
   static const ToneStep PON_MEN[]  = {{392, 90, 523}, {0, 40}, {494, 90, 659}, {0, 40}, {587, 90, 784}, {0, 40}, {784, 280, 1047}};
   static const ToneStep PON_CHG[]  = {{262, 420, 784}, {0, 40}, {1047, 160}};
 
+  // Matrix: an old terminal. A dial-up handshake to start, short key beeps after that.
+  static const ToneStep MTX_BOOT[] = {{1200, 90}, {2100, 90}, {1200, 60}, {2100, 60}, {0, 40}, {300, 260, 1800}, {0, 30}, {1568, 60}, {2093, 160}};
+  static const ToneStep MTX_MSG[]  = {{1568, 35}, {0, 30}, {1568, 35}, {0, 30}, {2093, 80}};
+  static const ToneStep MTX_DM[]   = {{1047, 45}, {0, 25}, {1319, 45}, {0, 25}, {1047, 45}, {0, 25}, {2093, 130}};
+  static const ToneStep MTX_MEN[]  = {{1760, 70}, {1175, 70}, {1760, 70}, {1175, 70}, {0, 40}, {2349, 170}};
+  static const ToneStep MTX_CHG[]  = {{220, 360, 1760}, {0, 30}, {1760, 60}};
+
   #define J(name, steps, wave, bell) static const Jingle name = {#name, steps, sizeof(steps) / sizeof(steps[0]), wave, bell}
   J(INW_BOOT_J, INW_BOOT, WAVE_SINE, false);
   J(INW_MSG_J,  INW_MSG,  WAVE_SINE, false);
@@ -138,6 +145,11 @@ namespace tunes {
   J(PON_DM_J,   PON_DM,   WAVE_SINE, true);
   J(PON_MEN_J,  PON_MEN,  WAVE_SINE, true);
   J(PON_CHG_J,  PON_CHG,  WAVE_SINE, true);
+  J(MTX_BOOT_J, MTX_BOOT, WAVE_SQUARE, false);
+  J(MTX_MSG_J,  MTX_MSG,  WAVE_SQUARE, false);
+  J(MTX_DM_J,   MTX_DM,   WAVE_SQUARE, false);
+  J(MTX_MEN_J,  MTX_MEN,  WAVE_SQUARE, false);
+  J(MTX_CHG_J,  MTX_CHG,  WAVE_SQUARE, false);
   #undef J
 }
 
@@ -224,5 +236,16 @@ static const ThemeSpec THEMES[] = {
     {{14, 0x80 | 22, 14, 0x80 | 22, 14}, 5},
     {{14, 0x80 | 12, 14, 0x80 | 12, 14, 0x80 | 12, 14}, 7},
     7, 0x40, &tunes::PON_CHG_J, SCENE_POND },
+  // Matrix: green code on a dark screen (scene_matrix.h), the Squatch look's cards and
+  // screen changes. Terminal green accent, amber for what's unread.
+  { "Matrix", "green code rain, and a hacker in a hoodie",
+    { 0x010603, 0x06140b, 0x12401f, 0x2bee66, 0x1a7a38, 0xd2f7dc, 0x6fa580, 0xffb52e,
+      0xff4d5e, 0xffffff, 0x08190e, 0x0d3a1c, 0x4fd8ff, 0x0b2c16, 0x33260a },
+    STYLE_INW, &tunes::MTX_BOOT_J, &tunes::MTX_MSG_J, &tunes::MTX_DM_J, &tunes::MTX_MEN_J,
+    // Three quick key presses; more for a DM or a mention.
+    {{14, 0x80 | 8, 14, 0x80 | 8, 14}, 5},
+    {{14, 0x80 | 8, 14, 0x80 | 18, 47}, 5},
+    {{47, 0x80 | 8, 14, 0x80 | 8, 14, 0x80 | 8, 47}, 7},
+    7, 0x40, &tunes::MTX_CHG_J, SCENE_MATRIX },
 };
 static constexpr uint8_t THEME_COUNT = sizeof(THEMES) / sizeof(THEMES[0]);

@@ -72,10 +72,10 @@ static const char* footerText() {
   return b;
 }
 
-// The Pond theme's creatures behind the menu's cards.
+// The Pond theme's creatures, or the Matrix theme's code, behind the menu's cards.
 static bool menuBackdrop(lgfx::LovyanGFX* d, const Theme& t, int w, int h) {
-  if (t.scene != SCENE_POND) return false;
-  if (d) scenes::pondMenu(*d, w, h, 19);
+  if (t.scene != SCENE_POND && t.scene != SCENE_MATRIX) return false;
+  if (d) t.scene == SCENE_POND ? scenes::pondMenu(*d, w, h, 19) : scenes::matrixMenu(*d, w, h, 19);
   return true;
 }
 

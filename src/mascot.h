@@ -136,6 +136,8 @@ inline void drawSasquatch(lgfx::LovyanGFX& d, const Theme& t, int x, int groundY
         case jolly::SNOWMAN: sleeveNear = xFur; sleeveFar = xFurShade; break;
         default:             sleeved = false; break;
     }
+    const uint16_t hoodie = rgb(0x26302b), hoodieDark = rgb(0x151c18), hoodieEdge = rgb(0x3d4d45);   // the Matrix theme
+    if (t.scene == SCENE_MATRIX) { sleeved = true; sleeveNear = hoodieEdge; sleeveFar = hoodieDark; }
 
     const uint16_t body = zombie ? rgb(0x6f9a52) : bones ? rgb(0x2b2535) : mummy ? rgb(0xd8ceb0) : t.greenDim;
     uint16_t nearC = mix(body, 0xFFFF, 0.2f);            // near limbs catch the light
@@ -225,7 +227,7 @@ inline void drawSasquatch(lgfx::LovyanGFX& d, const Theme& t, int x, int groundY
         d.fillCircle((int)hx, (int)hy, S(3.6f), c);       // a big mitt of a hand
         if (sleeved) {                                    // a cuff at the wrist
             const uint16_t cuff = outfit == jolly::SANTA ? xFur : outfit == jolly::SWEATER ? xGreen
-                                : outfit == jolly::NUTCRACKER ? xGold : outfit == jolly::ELF ? xRed : xFurShade;
+                                : outfit == jolly::NUTCRACKER ? xGold : outfit == jolly::ELF ? xRed : t.scene == SCENE_MATRIX ? hoodieDark : xFurShade;
             d.drawWideLine((int)lerp(ex, hx, 0.66f), (int)lerp(ey, hy, 0.66f), (int)lerp(ex, hx, 0.8f), (int)lerp(ey, hy, 0.8f), Sf(5.2f), cuff);
         } else {
             // Long hair hanging off the forearm.
@@ -690,6 +692,32 @@ inline void drawSasquatch(lgfx::LovyanGFX& d, const Theme& t, int x, int groundY
         if (pose.blink) d.drawFastHLine(ex - er, ey, 2 * er + 1, eyeColor);
         else d.fillCircle(ex, ey, er, eyeColor);
         d.drawPixel(ex + S(3), ey - S(2), 0xFFFF);
+    }
+
+    if (t.scene == SCENE_MATRIX) {
+        // A dark hoodie with the hood up, a prompt on its chest, and dark glasses.
+        coat(hoodie);
+        d.drawWideLine((int)(x - Sf(14)), (int)(hipY + Sf(8)), (int)(x + Sf(11)), (int)(hipY + Sf(7)), Sf(2.4f), hoodieDark);
+        const float hoodX = hx - Sf(2), hoodY = hy - Sf(1);
+        d.fillEllipse((int)hoodX - 1, (int)hoodY - 1, S(13), S(13), t.green);                     // the light on its back
+        d.fillEllipse((int)hoodX, (int)hoodY, S(13), S(13), hoodie);
+        d.fillTriangle((int)(hx - Sf(14)), (int)(hy + Sf(3)), (int)(hx - Sf(9)), (int)(hy + Sf(15)), (int)(hx + Sf(8)), (int)(hy + Sf(11)), hoodie);
+        d.fillEllipse((int)(hx + Sf(4)), (int)(hy + Sf(1.5f)), S(8), S(10), hoodieEdge);           // its opening
+        d.fillEllipse((int)(hx + Sf(5)), (int)(hy + Sf(1.5f)), S(7), S(9), hoodieDark);
+        d.fillEllipse((int)(hx + Sf(6)), (int)(hy + Sf(3)), S(5), S(6), face);
+        d.fillEllipse((int)(hx + Sf(8.5f)), (int)(hy + Sf(6)), S(4), S(3.5f), face);
+        d.fillRect((int)(hx + Sf(10.5f)), (int)(hy + Sf(3)), max(1, S(2)), max(1, S(1.5f)), dark);
+        if (pose.mouth) d.fillEllipse(mx, my, max(1, S(2)), max(1, S(pose.mouth == 2 ? 2.5f : 1.5f)), dark);
+        else d.drawLine(mx - S(2), my, mx + S(2), my - S(1), dark);
+        d.fillRoundRect((int)(hx - Sf(1)), (int)(hy - Sf(3)), S(14), max(4, S(5.5f)), max(1, S(2)), xBlack);
+        if (pose.blink) d.drawFastHLine(ex - S(3), ey, S(7), hoodieEdge);                         // what the lenses reflect
+        else { d.fillRect(ex - S(3), ey - S(2), max(2, S(3)), max(1, S(1.5f)), eyeColor); d.fillRect(ex + S(3), ey - S(2), max(1, S(2)), max(1, S(1.5f)), eyeColor); }
+        const int px = (int)(x - Sf(2)), py = (int)(shY + Sf(19));                                // >_
+        d.drawWideLine(px, py - S(3), px + S(3), py, Sf(1), t.green);
+        d.drawWideLine(px + S(3), py, px, py + S(3), Sf(1), t.green);
+        if ((int)(phase * 0.6f) % 2 == 0) d.fillRect(px + S(6), py + S(2), S(5), max(1, S(1.5f)), t.green);
+        d.drawWideLine((int)(hx - Sf(1)), (int)(hy + Sf(11)), (int)(hx - Sf(2)), (int)(hy + Sf(19)), Sf(0.8f), xFurShade);   // strings
+        d.drawWideLine((int)(hx + Sf(4)), (int)(hy + Sf(11)), (int)(hx + Sf(4)), (int)(hy + Sf(17)), Sf(0.8f), xFurShade);
     }
 
     // Near arm last: it swings across the body.

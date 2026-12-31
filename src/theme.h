@@ -9,7 +9,7 @@ enum : uint8_t { STYLE_INW = 0, STYLE_BLOCKS, STYLE_HERO, STYLE_AURORA };
 // Squatchmas the same with snow, lights and his holiday outfits.
 // Panhandle: western Nebraska at dusk, the sasquatch in a cowboy hat.
 // Pond: pond water under the microscope, the sasquatch in a dive mask.
-enum : uint8_t { SCENE_STYLE = 0, SCENE_HALLOWEEN, SCENE_SQUATCHMAS, SCENE_PANHANDLE, SCENE_POND };
+enum : uint8_t { SCENE_STYLE = 0, SCENE_HALLOWEEN, SCENE_SQUATCHMAS, SCENE_PANHANDLE, SCENE_POND, SCENE_MATRIX };
 
 struct Palette {
     uint32_t bg, panel, line, green, greenDim, txt, dim, amber;

@@ -197,7 +197,12 @@ They're kept in three places: NVS (namespace `terminus`), `/terminus.json` in th
 - **Pond theme**: the lock scene (t15-pond) and, from t17, the same creatures held still behind
   the menu's cards (`scenes::pondMenu` in `src/scene_pond.h`, `backdrop` in `src/carousel.h`).
 
-The version shows as `1.2.20-t17`.
+- **Matrix theme** (t18): code rain behind the sasquatch, who wears a hoodie and dark glasses,
+  and the same code held still behind the menu's cards. Terminal beeps for its sounds, and 20
+  lines of its own. Code: `src/scene_matrix.h`, the hoodie in `src/mascot.h`. It's the 9th
+  built-in theme, so a theme of your own moves up one number.
+
+The version shows as `1.2.20-t18`.
 
 ## Build
 
